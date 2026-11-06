@@ -1,6 +1,7 @@
 // src/types/api.ts
 
 import type { OracleCapability } from "@/lib/oracleCapability";
+import type { DynamicSelectionCapability } from "@/lib/dynamicSelectionCapability";
 
 // --- Common types ---
 export interface ApiResponse<T = unknown> {
@@ -36,10 +37,18 @@ export interface SystemStatusData {
  * an oracle regime or an oracle confidence while it is false is showing a
  * number that no model produced.
  *
+ * `dynamicSymbolSelectionAvailable` is the honest answer to "can this
+ * DEPLOYMENT run a dynamic symbol-selection strategy?". It is FALSE until
+ * an operator sets `SYMBOL_SELECTION_ALLOW_DYNAMIC=true`, because until
+ * then the server's strategy-start guard refuses a dynamic mode with a
+ * 503. It is not a plan either: a Pro customer on a deployment that cannot
+ * do dynamic selection is refused, and a Free customer on a deployment
+ * that can is allowed -- exactly as the server decides.
+ *
  * The shape is the one the client's own decision module reads, so the two
  * cannot drift apart.
  */
-export type Capabilities = OracleCapability;
+export type Capabilities = OracleCapability & DynamicSelectionCapability;
 
 export interface PortfolioData {
 	balance: number;

@@ -7,7 +7,9 @@ import { useSwipeable } from "react-swipeable";
 import { toast } from "sonner";
 import { Logo } from "../components/ui/logo";
 import { useAIChat } from "../contexts/AIChatContext";
+import { dynamicSelectionIsUsable } from "../lib/dynamicSelectionCapability";
 import { api } from "../services/api";
+import { useOracleAvailability } from "../lib/useOracleAvailability";
 import { useStrategyEditorStore } from "../stores/strategyEditorStore";
 import { Screen } from "../types";
 import type {
@@ -36,7 +38,23 @@ const EditorHybridScreen: React.FC<EditorHybridScreenProps> = ({
 	const { t } = useTranslation("pwa-common");
 
 	const { loadStrategy, toJson, reset } = useStrategyEditorStore();
+	const { capability } = useOracleAvailability();
 	const { setMessages } = useAIChat();
+
+	// DYNAMIC SYMBOL SELECTION IS A DEPLOYMENT QUESTION, NOT A
+	// PLAN QUESTION.
+	//
+	// The server refuses to start a dynamic symbol-selection strategy
+	// unless this deployment opted in
+	// (`bot_module.config.SYMBOL_SELECTION_ALLOW_DYNAMIC`, DEFAULT
+	// FALSE). This screen used to save whatever the editor store
+	// held -- a DYNAMIC_NATR or DYNAMIC_ORACLE mode became a plain
+	// "DYNAMIC" -- so a strategy could be saved in a mode the
+	// server refuses to launch.
+	//
+	// So the client asks the server, and fails closed.
+	const dynamicSelectionAvailable =
+		dynamicSelectionIsUsable(capability);
 
 	const swipeHandlers = useSwipeable({
 		onSwipedLeft: () => setActiveTab("ai"),
@@ -152,6 +170,13 @@ const EditorHybridScreen: React.FC<EditorHybridScreenProps> = ({
 			};
 			let savedStrategy: StrategyConfigDB;
 
+			// STATIC unless this deployment can actually do dynamic selection.
+			const resolvedSelectionMode =
+				storeState.symbol_selection_mode === "STATIC" ||
+				!dynamicSelectionAvailable
+					? "STATIC"
+					: "DYNAMIC";
+
 			const payload = {
 				name: updatedConfigData.name,
 				description: storeState.description,
@@ -162,8 +187,11 @@ const EditorHybridScreen: React.FC<EditorHybridScreenProps> = ({
 					: null,
 				oracle_regime: storeState.oracleRegime,
 				oracle_confidence: storeState.oracleConfidence,
-				symbol_selection_mode: storeState.symbol_selection_mode === "STATIC" ? "STATIC" : "DYNAMIC" as "STATIC" | "DYNAMIC",
-				symbols: storeState.symbol_selection_mode === "STATIC" ? [storeState.symbol] : [],
+				// A deployment that cannot do dynamic selection never SAVES a
+				// dynamic mode: the server would refuse the launch with a 503.
+				// The mode is STATIC, and the pinned symbol list goes with it.
+				symbol_selection_mode: resolvedSelectionMode as "STATIC" | "DYNAMIC",
+				symbols: resolvedSelectionMode === "STATIC" ? [storeState.symbol] : [],
 			};
 
 			if (storeState.id) {

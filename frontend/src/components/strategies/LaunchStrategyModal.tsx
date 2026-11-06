@@ -38,6 +38,11 @@ import {
 	useOracleAvailability,
 } from "@/lib/api";
 import {
+	dynamicSelectionIsUsable,
+	dynamicSelectionLaunchRefusal,
+	resolveSymbolSelectionMode,
+} from "@/lib/dynamicSelectionCapability";
+import {
 	effectiveOracleConfidence,
 	oracleDefaultConfidencePercent,
 	oracleLaunchRefusal,
@@ -82,7 +87,7 @@ export const LaunchStrategyModal: React.FC<LaunchStrategyModalProps> = ({
 	strategyName = "Strategy",
 	isLoading = false,
 	currentSymbols = [],
-	currentMode = "DYNAMIC",
+	currentMode = "STATIC",
 	strategy,
 }) => {
 	const { t } = useTranslation(["strategies", "common"]);
@@ -120,6 +125,27 @@ export const LaunchStrategyModal: React.FC<LaunchStrategyModalProps> = ({
 	// The server's DECLARED confidence threshold, in percent. The client
 	// displays it and sends it back; it never makes a threshold up.
 	const defaultConfidence = oracleDefaultConfidencePercent(capabilities);
+
+	// DYNAMIC SYMBOL SELECTION IS A DEPLOYMENT QUESTION, NOT A
+	// PLAN QUESTION.
+	//
+	// The ENTITLEMENT above says whether this CUSTOMER may use a
+	// paid feature. It says NOTHING about whether this
+	// DEPLOYMENT can select symbols dynamically: the server
+	// refuses to start a dynamic symbol-selection strategy unless
+	// the operator set
+	// `bot_module.config.SYMBOL_SELECTION_ALLOW_DYNAMIC` (DEFAULT
+	// FALSE), and answers with a 503 telling the customer to
+	// choose an explicit symbol instead.
+	//
+	// This modal used to offer "Dynamic (from Screener)" to every
+	// customer, and to DEFAULT to it, so the refused launch was
+	// the default one.
+	//
+	// So the client asks the server, and fails closed: until the
+	// server says otherwise, no dynamic mode is offered.
+	const dynamicSelectionAvailable =
+		dynamicSelectionIsUsable(capabilities);
 
 	// Get active API keys for live trading
 	const activeApiKeys = useMemo(() => {
@@ -173,7 +199,10 @@ export const LaunchStrategyModal: React.FC<LaunchStrategyModalProps> = ({
 	} = useForm<LaunchFormData>({
 		defaultValues: {
 			mode: "paper",
-			symbolSelectionMode: currentMode,
+			symbolSelectionMode: resolveSymbolSelectionMode(
+				currentMode,
+				capabilities,
+			),
 			symbols: currentSymbols.join(", "),
 			dynamicMode: initialDynamicMode,
 			minNatr: initialMinNatr,
@@ -213,9 +242,15 @@ export const LaunchStrategyModal: React.FC<LaunchStrategyModalProps> = ({
 				"maxConcurrentSymbols",
 				(strategy.config_data?.max_concurrent_symbols as number) || 5,
 			);
+			// A deployment that cannot do dynamic selection never shows a
+			// dynamic mode: the server would refuse the launch with a
+			// 503. The refusal in onSubmit is loud, not silent.
 			setValue(
 				"symbolSelectionMode",
-				strategy.symbol_selection_mode || currentMode,
+				resolveSymbolSelectionMode(
+					strategy.symbol_selection_mode || currentMode,
+					capabilities,
+				),
 			);
 			setValue(
 				"useMlConfirmation",
@@ -232,7 +267,20 @@ export const LaunchStrategyModal: React.FC<LaunchStrategyModalProps> = ({
 				setValue("symbols", strategy.symbols.join(", "));
 			}
 		}
-	}, [isOpen, strategy, setValue, currentMode, canUseOracle]);
+	}, [
+		isOpen,
+		strategy,
+		setValue,
+		currentMode,
+		canUseOracle,
+		// The server's whole capability DOCUMENT, not the boolean: the
+		// effect resets the form from the strategy, so it must re-run when
+		// the server's ANSWER changes -- including the moment it changes
+		// from "not known yet" to "this deployment cannot do dynamic
+		// selection". React Query keeps the SAME object for an identical
+		// answer, so an ordinary refetch does not disturb the form.
+		capabilities,
+	]);
 
 	const tradingMode = useWatch({ control, name: "mode" });
 	const symbolSelectionMode = useWatch({
@@ -259,6 +307,33 @@ export const LaunchStrategyModal: React.FC<LaunchStrategyModalProps> = ({
 	}, [tradingMode, activeApiKeys, setValue]);
 
 	const onSubmit = (data: LaunchFormData) => {
+		// A strategy SAVED with a dynamic symbol-selection mode
+		// cannot be launched on a deployment that cannot do
+		// dynamic selection.
+		//
+		// It used to be launched anyway, and the server refused it
+		// with a 503 that told the customer to "choose an
+		// explicit symbol instead" -- a mode they had already been
+		// offered, and chosen. The client says it plainly instead,
+		// before anything else, because this is the reason the mode
+		// is not there.
+		const savedSelectionMode =
+			strategy?.symbol_selection_mode ?? currentMode;
+		if (
+			dynamicSelectionLaunchRefusal(
+				savedSelectionMode,
+				capabilities,
+			) === "DYNAMIC_UNAVAILABLE"
+		) {
+			alert(
+				t(
+					"launchModal.dynamicUnavailableForSavedStrategy",
+					"This strategy was saved with dynamic symbol selection, and this server cannot do dynamic symbol selection. It cannot be launched as it is — choose a different symbol selection instead.",
+				),
+			);
+			return;
+		}
+
 		// A strategy the customer SAVED as an oracle strategy must not be
 		// relaunched under a different symbol-selection mode.
 		//
@@ -310,6 +385,12 @@ export const LaunchStrategyModal: React.FC<LaunchStrategyModalProps> = ({
 
 		onConfirm({
 			...data,
+			// The mode that is actually SENT. A dynamic mode is
+			// never sent to a deployment that cannot do it.
+			symbolSelectionMode: resolveSymbolSelectionMode(
+				data.symbolSelectionMode,
+				capabilities,
+			),
 			// The numbers that travel to the server: the regime the
 			// customer chose, and the confidence they chose or the
 			// server's DECLARED threshold -- the same number the slider
@@ -486,26 +567,33 @@ export const LaunchStrategyModal: React.FC<LaunchStrategyModalProps> = ({
 									onValueChange={field.onChange}
 									className="space-y-2"
 								>
-									<div className="flex items-center space-x-2 p-3 border rounded-lg hover:bg-accent cursor-pointer">
-										<RadioGroupItem value="DYNAMIC" id="symbol-dynamic" />
-										<Label
-											htmlFor="symbol-dynamic"
-											className="flex-1 cursor-pointer"
-										>
-											<div className="font-medium">
-												{t(
-													"launchModal.symbolModeDynamic",
-													"Dynamic (from Screener)",
-												)}
-											</div>
-											<div className="text-xs text-muted-foreground">
-												{t(
-													"launchModal.symbolModeDynamicDesc",
-													"Automatically select symbols based on market conditions",
-												)}
-											</div>
-										</Label>
-									</div>
+									{/* THE SERVER REFUSES A DYNAMIC MODE UNLESS THIS
+									    DEPLOYMENT OPTED IN, so the client does not OFFER
+									    one. This option used to be rendered UNGATED -- and
+									    "DYNAMIC" was the form's default -- so the default
+									    launch was the one the server refuses with a 503. */}
+									{dynamicSelectionAvailable && (
+										<div className="flex items-center space-x-2 p-3 border rounded-lg hover:bg-accent cursor-pointer">
+											<RadioGroupItem value="DYNAMIC" id="symbol-dynamic" />
+											<Label
+												htmlFor="symbol-dynamic"
+												className="flex-1 cursor-pointer"
+											>
+												<div className="font-medium">
+													{t(
+														"launchModal.symbolModeDynamic",
+														"Dynamic (from Screener)",
+													)}
+												</div>
+												<div className="text-xs text-muted-foreground">
+													{t(
+														"launchModal.symbolModeDynamicDesc",
+														"Automatically select symbols based on market conditions",
+													)}
+												</div>
+											</Label>
+										</div>
+									)}
 									<div className="flex items-center space-x-2 p-3 border rounded-lg hover:bg-accent cursor-pointer">
 										<RadioGroupItem value="STATIC" id="symbol-static" />
 										<Label

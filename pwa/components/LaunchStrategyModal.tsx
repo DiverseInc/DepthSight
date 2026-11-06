@@ -5,6 +5,11 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "../contexts/AuthContext";
 import {
+	dynamicSelectionIsUsable,
+	dynamicSelectionLaunchRefusal,
+	resolveSymbolSelectionMode,
+} from "../lib/dynamicSelectionCapability";
+import {
 	effectiveOracleConfidence,
 	oracleLaunchRefusal,
 	savedDynamicMode,
@@ -58,13 +63,36 @@ const LaunchStrategyModal: React.FC<LaunchStrategyModalProps> = ({
 	// The server is the only thing that knows, so the server is asked.
 	// The answer is NO until a real model is deployed, and the whole
 	// oracle UI below switches itself on the day one is.
-	const { oracleAvailable: canUseOracle, defaultConfidence } =
-		useOracleAvailability();
+	const {
+		oracleAvailable: canUseOracle,
+		defaultConfidence,
+		capability,
+	} = useOracleAvailability();
+
+	// DYNAMIC SYMBOL SELECTION IS NOT A PLAN QUESTION, IT IS A DEPLOYMENT
+	// QUESTION.
+	//
+	// The server refuses to start a dynamic symbol-selection strategy
+	// unless this deployment opted in
+	// (`bot_module.config.SYMBOL_SELECTION_ALLOW_DYNAMIC`, DEFAULT FALSE).
+	// Until now this modal did not know that: the "Dynamic from Screener"
+	// option below was NOT gated at all, and the radio group's DEFAULT was
+	// "DYNAMIC" -- so the default launch was the one the server refuses
+	// with a 503.
+	//
+	// The server is the only thing that knows, so the server is asked, and
+	// the answer is NO until an operator opts in. The whole dynamic mode
+	// switches itself on the day they do.
+	const dynamicSelectionAvailable =
+		dynamicSelectionIsUsable(capability);
 
 	const [mode, setMode] = useState<"paper" | "live">("paper");
+	// STATIC is the default, because STATIC always works and DYNAMIC may
+	// not. It used to be "DYNAMIC", which made the refused launch the
+	// default one.
 	const [symbolSelectionMode, setSymbolSelectionMode] = useState<
 		"STATIC" | "DYNAMIC"
-	>("DYNAMIC");
+	>("STATIC");
 	const [symbols, setSymbols] = useState("");
 
 	// Dynamic settings
@@ -106,8 +134,16 @@ const LaunchStrategyModal: React.FC<LaunchStrategyModalProps> = ({
 				setSymbols(currentSymbols);
 
 				if (strategy.symbol_selection_mode) {
+					// A deployment that cannot do dynamic selection never
+					// shows a dynamic mode: the server would refuse the
+					// launch with a 503. The strategy's OWN saved mode is
+					// still READ -- the refusal in handleSubmit is loud,
+					// not silent -- but the radio group cannot offer it.
 					setSymbolSelectionMode(
-						strategy.symbol_selection_mode as "STATIC" | "DYNAMIC",
+						resolveSymbolSelectionMode(
+							strategy.symbol_selection_mode as "STATIC" | "DYNAMIC",
+							capability,
+						),
 					);
 				}
 
@@ -141,12 +177,43 @@ const LaunchStrategyModal: React.FC<LaunchStrategyModalProps> = ({
 			}
 		}, 0);
 		return () => clearTimeout(timer);
-	}, [strategy, canUseOracle]);
+	}, [strategy, canUseOracle, capability]);
 
 	if (!isOpen) return null;
 
 	const handleSubmit = () => {
-		if (symbolSelectionMode === "STATIC" && !symbols.trim()) {
+		// A strategy SAVED with a dynamic symbol-selection mode cannot be
+		// launched on a deployment that cannot do dynamic selection.
+		//
+		// It used to be launched anyway, and the server refused it with a
+		// 503 that told the customer to "choose an explicit symbol
+		// instead" -- a mode they had already been offered, and chosen. The
+		// client says it plainly instead, before anything else, because
+		// this is the reason the mode is not there.
+		const savedSelectionMode = strategy?.symbol_selection_mode ?? "STATIC";
+		if (
+			dynamicSelectionLaunchRefusal(
+				savedSelectionMode,
+				capability,
+			) === "DYNAMIC_UNAVAILABLE"
+		) {
+			alert(
+				t(
+					"launchStrategyModal.dynamicUnavailableForSavedStrategy",
+					"This strategy was saved with dynamic symbol selection, and this server cannot do dynamic symbol selection. It cannot be launched as it is — choose a different symbol selection instead.",
+				),
+			);
+			return;
+		}
+
+		// The mode that is actually SENT. A dynamic mode is never sent to a
+		// deployment that cannot do it.
+		const resolvedMode = resolveSymbolSelectionMode(
+			symbolSelectionMode,
+			capability,
+		);
+
+		if (resolvedMode === "STATIC" && !symbols.trim()) {
 			alert(t("launchStrategyModal.fillSymbolsForStatic"));
 			return;
 		}
@@ -179,7 +246,7 @@ const LaunchStrategyModal: React.FC<LaunchStrategyModalProps> = ({
 		// for DYNAMIC_ORACLE mode"), so the client says it here rather
 		// than letting the launch fail later with no explanation.
 		if (
-			symbolSelectionMode === "DYNAMIC" &&
+			resolvedMode === "DYNAMIC" &&
 			dynamicMode === "DYNAMIC_ORACLE" &&
 			canUseOracle &&
 			(oracleRegime === undefined || oracleRegime === "")
@@ -190,8 +257,11 @@ const LaunchStrategyModal: React.FC<LaunchStrategyModalProps> = ({
 
 		onSubmit({
 			mode,
-			symbolSelectionMode,
-			symbols: symbolSelectionMode === "STATIC" ? symbols : undefined,
+			// The mode that is actually SENT. It is NOT silently replaced
+			// with another one: the case where the deployment cannot do
+			// dynamic selection is refused above, loudly.
+			symbolSelectionMode: resolvedMode,
+			symbols: resolvedMode === "STATIC" ? symbols : undefined,
 			// The mode the customer chose. It is NOT silently replaced with
 			// another one: the case where the oracle is gone is refused
 			// above, loudly.
@@ -259,6 +329,12 @@ const LaunchStrategyModal: React.FC<LaunchStrategyModalProps> = ({
 						{t("launchStrategyModal.symbolSelection")}
 					</label>
 					<div className="space-y-2">
+					{/* THE SERVER REFUSES A DYNAMIC MODE UNLESS THIS DEPLOYMENT
+					    OPTED IN, so the client does not OFFER one. This option
+					    used to be rendered UNGATED -- and "DYNAMIC" was the
+					    radio group's default -- so the default launch was the
+					    one the server refuses with a 503. */}
+					{dynamicSelectionAvailable && (
 						<RadioOption
 							selected={symbolSelectionMode === "DYNAMIC"}
 							onClick={() => setSymbolSelectionMode("DYNAMIC")}
@@ -267,6 +343,7 @@ const LaunchStrategyModal: React.FC<LaunchStrategyModalProps> = ({
 								"launchStrategyModal.dynamicFromScreenerDescription",
 							)}
 						/>
+					)}
 						<RadioOption
 							selected={symbolSelectionMode === "STATIC"}
 							onClick={() => setSymbolSelectionMode("STATIC")}

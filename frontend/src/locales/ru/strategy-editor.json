@@ -156,6 +156,7 @@
 		"oracleRegimeParanoiaFull": "0: Паранойя",
 		"oracleRegimeSchizophreniaFull": "2: Шизофрения",
 		"oracleUnavailable": "Фильтр Oracle недоступен: на этом сервере не развёрнута модель Oracle.",
+		"dynamicSelectionUnavailable": "Динамический выбор символов недоступен: этот сервер не умеет выбирать символы динамически.",
 		"signalSourceLabel": "Источник сигнала",
 		"signalSourceInternal": "Внутренняя логика",
 		"signalSourceTradingView": "TradingView Webhook",

@@ -1,0 +1,88 @@
+{
+  "_comment": [
+    "Mutations that re-introduce the DYNAMIC SYMBOL SELECTION the server refuses.",
+    "",
+    "The server refuses to start a dynamic symbol-selection strategy unless the",
+    "deployment opted in (`bot_module.config.SYMBOL_SELECTION_ALLOW_DYNAMIC`,",
+    "DEFAULT FALSE). The clients used to OFFER that mode anyway -- the PWA's",
+    "\"Dynamic from Screener\" option was not gated at all and \"DYNAMIC\" was the",
+    "radio group's DEFAULT -- so the default launch was the one the server",
+    "refuses with a 503.",
+    "",
+    "This spec has no pytest target: the code it mutates is TypeScript, and its",
+    "tests are run by vitest. The harness accepts a `vitest_target` for exactly",
+    "that case and keeps every other guarantee it already had -- snapshot before",
+    "and SHA-256 revert verification after.",
+    "",
+    "A: the PWA's dynamic option is rendered UNGATED again.",
+    "B: the PWA's launch modal DEFAULTS to DYNAMIC again -- the refused launch",
+    "   becomes the default one.",
+    "C: the web client's dynamic radio is rendered UNGATED again.",
+    "D: the web client sends the UNRESOLVED mode, so a dynamic mode reaches the",
+    "   server even when the deployment cannot do it.",
+    "E: the PWA's capability hook ignores the server's answer and always says",
+    "   the deployment CAN do dynamic selection.",
+    "",
+    "The server-side and editor-wiring mutants live in the companion spec",
+    "tools/mutations/dynamic_selection_offering_server.json, which is pytest.",
+    "",
+    "Run with:  python tools/mutation_harness.py tools/mutations/dynamic_selection_offering_frontend.json",
+    "NEVER run concurrently with a test run or tools/review_fanout.py -- both will",
+    "read a file that is mid-mutation and report on code that does not exist.",
+    "",
+    "RUN IT WITH PYTHONUTF8=1 ON WINDOWS.",
+    "The harness's `run_vitest` calls subprocess.run(..., text=True) with no",
+    "encoding, so it decodes the child's output with the LOCALE encoding --",
+    "cp1252 on a default Windows box -- and vitest writes UTF-8. The reader then",
+    "finds no test summary and ABORTS with rc=3.",
+    "",
+    "    $env:PYTHONUTF8='1'",
+    "    python tools/mutation_harness.py tools/mutations/dynamic_selection_offering_frontend.json"
+  ],
+  "vitest_target": "src/__tests__/dynamicSelectionCapability.test.ts src/__tests__/pwaDynamicSelectionCapability.test.tsx src/__tests__/pwaDynamicSelectionOffering.test.tsx src/__tests__/webDynamicSelectionOffering.test.tsx --testTimeout=15000 --hookTimeout=15000 --bail=1",
+  "timeout_s": 120,
+  "mutations": [
+    {
+      "label": "A: the PWA offers the dynamic mode again, ungated",
+      "file": "pwa/components/LaunchStrategyModal.tsx",
+      "needle": "\n\t\t\t\t\t{dynamicSelectionAvailable && (\n",
+      "replace": "\n\t\t\t\t\t{true && (\n"
+    },
+    {
+      "label": "B: the PWA's launch modal defaults to DYNAMIC again",
+      "file": "pwa/components/LaunchStrategyModal.tsx",
+      "needle": "\tconst [symbolSelectionMode, setSymbolSelectionMode] = useState<\n\t\t\"STATIC\" | \"DYNAMIC\"\n\t>(\"STATIC\");",
+      "replace": "\tconst [symbolSelectionMode, setSymbolSelectionMode] = useState<\n\t\t\"STATIC\" | \"DYNAMIC\"\n\t>(\"DYNAMIC\"); // MUTANT: the refused launch is the default one"
+    },
+    {
+      "label": "C: the web client offers the dynamic mode again, ungated",
+      "file": "frontend/src/components/strategies/LaunchStrategyModal.tsx",
+      "needle": "\n\t\t\t\t\t\t\t\t\t{dynamicSelectionAvailable && (\n",
+      "replace": "\n\t\t\t\t\t\t\t\t\t{true && (\n"
+    },
+    {
+      "label": "D: the web client sends the unresolved mode, so a dynamic mode reaches the server",
+      "file": "frontend/src/components/strategies/LaunchStrategyModal.tsx",
+      "needle": "\t\t\tsymbolSelectionMode: resolveSymbolSelectionMode(\n\t\t\t\tcurrentMode,\n\t\t\t\tcapabilities,\n\t\t\t),",
+      "replace": "\t\t\tsymbolSelectionMode: currentMode, // MUTANT: unresolved"
+    },
+    {
+      "label": "E: the PWA's capability hook ignores the server's answer",
+      "file": "pwa/lib/useOracleAvailability.ts",
+      "needle": "\tcapability: data,\n",
+      "replace": "\tcapability: { dynamicSymbolSelectionAvailable: true }, // MUTANT: the server's answer is ignored\n"
+    },
+    {
+      "label": "F: the PWA keeps a saved dynamic strategy in DYNAMIC mode",
+      "file": "pwa/components/LaunchStrategyModal.tsx",
+      "needle": "\t\t\t\t\t\tresolveSymbolSelectionMode(\n\t\t\t\t\t\t\tstrategy.symbol_selection_mode as \"STATIC\" | \"DYNAMIC\",\n\t\t\t\t\t\t\tcapability,\n\t\t\t\t\t\t),",
+      "replace": "\t\t\t\t\t\tstrategy.symbol_selection_mode as \"STATIC\" | \"DYNAMIC\", // MUTANT: unresolved"
+    },
+    {
+      "label": "G: the web client keeps a saved dynamic strategy in DYNAMIC mode",
+      "file": "frontend/src/components/strategies/LaunchStrategyModal.tsx",
+      "needle": "\t\t\t\tresolveSymbolSelectionMode(\n\t\t\t\t\tstrategy.symbol_selection_mode || currentMode,\n\t\t\t\t\tcapabilities,\n\t\t\t\t),",
+      "replace": "\t\t\t\tstrategy.symbol_selection_mode || currentMode, // MUTANT: unresolved"
+    }
+  ]
+}

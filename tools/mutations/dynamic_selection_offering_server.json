@@ -1,0 +1,61 @@
+{
+  "_comment": [
+    "Mutations that re-introduce the DYNAMIC SYMBOL SELECTION the server refuses",
+    "-- the server-side and editor-wiring half.",
+    "",
+    "The server refuses to start a dynamic symbol-selection strategy unless the",
+    "deployment opted in (`bot_module.config.SYMBOL_SELECTION_ALLOW_DYNAMIC`,",
+    "DEFAULT FALSE). The clients used to OFFER that mode anyway.",
+    "",
+    "F: the web client's launch modal defaults to DYNAMIC again.",
+    "G: the PWA's strategy editor lets the NATR mode be chosen on a deployment",
+    "   that cannot do dynamic selection.",
+    "H: the web client's strategy editor offers the dynamic modes on a",
+    "   deployment that cannot do dynamic selection.",
+    "I: the server publishes a CONSTANT instead of the flag it shares with the",
+    "   guard -- the capability would then disagree with the guard.",
+    "J: the PWA's hybrid editor saves the UNRESOLVED mode, so a strategy is",
+    "   persisted in a mode the server refuses to launch.",
+    "",
+    "The client-offering mutants live in the companion spec",
+    "tools/mutations/dynamic_selection_offering_frontend.json, which is vitest.",
+    "",
+    "Run with:  python tools/mutation_harness.py tools/mutations/dynamic_selection_offering_server.json",
+    "NEVER run concurrently with a test run or tools/review_fanout.py -- both will",
+    "read a file that is mid-mutation and report on code that does not exist."
+  ],
+  "pytest_target": "tests/test_dynamic_selection_offering.py",
+  "timeout_s": 900,
+  "mutations": [
+    {
+      "label": "H: the web client's launch modal defaults to DYNAMIC again",
+      "file": "frontend/src/components/strategies/LaunchStrategyModal.tsx",
+      "needle": "\tcurrentMode = \"STATIC\",\n",
+      "replace": "\tcurrentMode = \"DYNAMIC\", // MUTANT: the refused launch is the default one\n"
+    },
+    {
+      "label": "I: the PWA's editor lets the NATR mode be chosen anyway",
+      "file": "pwa/screens/EditorScreen.tsx",
+      "needle": "\t\t\t\t\t\t\tdisabled={!dynamicSelectionAvailable}\n",
+      "replace": "\t\t\t\t\t\t\tdisabled={false} // MUTANT: the mode is always offered\n"
+    },
+    {
+      "label": "J: the web client's editor offers the dynamic modes anyway",
+      "file": "frontend/src/components/strategy-editor/ConfigAndLaunchPanel.tsx",
+      "needle": "\t\t\t\t\t\t\t\t\t{oracleEntitled && dynamicSelectionAvailable && (",
+      "replace": "\t\t\t\t\t\t\t\t\t{oracleEntitled && ("
+    },
+    {
+      "label": "K: the server publishes a constant instead of the flag it shares with the guard",
+      "file": "api/routes/capabilities.py",
+      "needle": "    dynamic_symbol_selection_available = bool(\n        getattr(bot_config, \"SYMBOL_SELECTION_ALLOW_DYNAMIC\", False)\n    )",
+      "replace": "    dynamic_symbol_selection_available = False  # MUTANT: a constant"
+    },
+    {
+      "label": "L: the PWA's hybrid editor saves the unresolved mode",
+      "file": "pwa/screens/EditorHybridScreen.tsx",
+      "needle": "\t\t\t\tsymbol_selection_mode: resolvedSelectionMode as \"STATIC\" | \"DYNAMIC\",",
+      "replace": "\t\t\t\tsymbol_selection_mode: (storeState.symbol_selection_mode === \"STATIC\" ? \"STATIC\" : \"DYNAMIC\") as \"STATIC\" | \"DYNAMIC\", // MUTANT"
+    }
+  ]
+}

@@ -87,6 +87,10 @@ import {
 	useUpdateStrategyConfig,
 } from "@/lib/api";
 import {
+	dynamicSelectionIsKnown,
+	dynamicSelectionIsUsable,
+} from "@/lib/dynamicSelectionCapability";
+import {
 	effectiveOracleConfidence,
 	oracleDefaultConfidencePercent,
 } from "@/lib/oracleCapability";
@@ -170,6 +174,26 @@ export const ConfigAndLaunchPanel = memo(
 		// The server's DECLARED confidence threshold, in percent. The
 		// client shows it and sends it back; it never makes one up.
 		const defaultConfidence = oracleDefaultConfidencePercent(capabilities);
+
+	// DYNAMIC SYMBOL SELECTION IS A DEPLOYMENT QUESTION, NOT A
+	// PLAN QUESTION.
+	//
+	// The ENTITLEMENT above says whether this CUSTOMER may use a
+	// paid feature. It says NOTHING about whether this
+	// DEPLOYMENT can select symbols dynamically: the server
+	// refuses to start a dynamic symbol-selection strategy unless
+	// the operator set
+	// `bot_module.config.SYMBOL_SELECTION_ALLOW_DYNAMIC` (DEFAULT
+	// FALSE), and answers with a 503.
+	//
+	// This panel used to offer DYNAMIC_NATR and DYNAMIC_ORACLE to
+	// every entitled customer, so a Pro customer on a deployment
+	// that cannot do dynamic selection was offered a mode the
+	// server refuses.
+	//
+	// So the client asks the server, and fails closed.
+	const dynamicSelectionAvailable =
+		dynamicSelectionIsUsable(capabilities);
 
 		// The confidence the customer SEES and the one that is SENT: their
 		// own choice when they made one, otherwise the server's DECLARED
@@ -291,6 +315,19 @@ export const ConfigAndLaunchPanel = memo(
 		// does not change behind the customer's back.
 		useEffect(() => {
 			if (isAuthLoading) return;
+			// A deployment that cannot do dynamic selection never keeps a
+			// dynamic mode: the server would refuse the launch with a
+			// 503. The answer is only acted on once it has ARRIVED, so a
+			// saved dynamic mode is not collapsed while the client is
+			// still asking.
+			if (
+				dynamicSelectionIsKnown(capabilities) &&
+				!dynamicSelectionAvailable &&
+				symbol_selection_mode !== "STATIC"
+			) {
+				setStrategyField("symbol_selection_mode", "STATIC");
+				return;
+			}
 			if (!oracleEntitled && symbol_selection_mode !== "STATIC") {
 				setStrategyField("symbol_selection_mode", "STATIC");
 				return;
@@ -305,6 +342,13 @@ export const ConfigAndLaunchPanel = memo(
 		}, [
 			oracleEntitled,
 			oracleAvailable,
+			// The server's whole capability DOCUMENT, not the boolean: the
+			// effect collapses a dynamic mode, and it must act on the
+			// moment the answer CHANGES -- including from "not known yet"
+			// to "this deployment cannot do dynamic selection". React Query
+			// keeps the SAME object for an identical answer, so an
+			// ordinary refetch does not disturb the editor.
+			capabilities,
 			symbol_selection_mode,
 			setStrategyField,
 			isAuthLoading,
@@ -853,11 +897,15 @@ export const ConfigAndLaunchPanel = memo(
 												disabled={
 													isAnythingLoading ||
 													isTradingViewWebhookMode ||
-													!oracleEntitled
+													!oracleEntitled ||
+													!dynamicSelectionAvailable
 												}
 											>
 												<SelectTrigger
-													className={cn(!oracleEntitled && "opacity-80")}
+													className={cn(
+														(!oracleEntitled || !dynamicSelectionAvailable) &&
+														"opacity-80"
+													)}
 												>
 													<div className="flex items-center justify-between w-full pr-2">
 														<SelectValue />
@@ -872,7 +920,7 @@ export const ConfigAndLaunchPanel = memo(
 													<SelectItem value={"STATIC" as string}>
 														{t("configPanel.symbolSelectionModeStatic")}
 													</SelectItem>
-													{oracleEntitled && (
+													{oracleEntitled && dynamicSelectionAvailable && (
 														<>
 															<SelectItem value={"DYNAMIC_NATR" as string}>
 																{t(
@@ -910,6 +958,18 @@ export const ConfigAndLaunchPanel = memo(
 										{t(
 											"configPanel.oracleUnavailable",
 											"Oracle filter unavailable: this server has no oracle model deployed.",
+										)}
+									</p>
+								)}
+
+								{/* THE DEPLOYMENT CANNOT SELECT SYMBOLS DYNAMICALLY: say so,
+								    plainly. The dynamic modes above are not offered at all,
+								    because the server would refuse the launch with a 503. */}
+								{!dynamicSelectionAvailable && (
+									<p className="text-xs text-muted-foreground">
+										{t(
+											"configPanel.dynamicSelectionUnavailable",
+											"Dynamic symbol selection is unavailable: this server cannot select symbols dynamically.",
 										)}
 									</p>
 								)}

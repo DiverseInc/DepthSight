@@ -158,6 +158,7 @@
 		"oracleRegimeParanoiaFull": "0: Paranoia",
 		"oracleRegimeSchizophreniaFull": "2: Schizophrenia",
 		"oracleUnavailable": "Oracle filter unavailable: this server has no oracle model deployed.",
+		"dynamicSelectionUnavailable": "Dynamic symbol selection is unavailable: this server cannot select symbols dynamically.",
 		"signalSourceLabel": "Signal Source",
 		"signalSourceInternal": "Internal Rules Engine",
 		"signalSourceTradingView": "TradingView Webhook",

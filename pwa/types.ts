@@ -1025,6 +1025,13 @@ export type RarityTier = "COMMON" | "RARE" | "EPIC" | "LEGENDARY";
  * not a plan, a role, or a promise. A client that shows an oracle regime
  * or an oracle confidence while this is false is showing a number that no
  * model produced.
+ *
+ * `dynamicSymbolSelectionAvailable` is the honest answer to "can this
+ * DEPLOYMENT run a dynamic symbol-selection strategy?". It is FALSE until
+ * an operator sets `SYMBOL_SELECTION_ALLOW_DYNAMIC=true`, because until
+ * then the server's strategy-start guard refuses a dynamic mode with a
+ * 503. It is not a plan either: the client's own tier says nothing about
+ * it -- the server's rule decides, and this is the server's answer.
  */
 export interface Capabilities {
 	oracleAvailable: boolean;
@@ -1034,6 +1041,13 @@ export interface Capabilities {
 	 * own declaration -- the client must not make a threshold up.
 	 */
 	oracleDefaultConfidence?: number | null;
+	/**
+	 * True only when this deployment can actually run a dynamic
+	 * symbol-selection strategy -- that is, when the server's strategy-start
+	 * guard would NOT refuse a DYNAMIC mode. Absent means "not known", which
+	 * the client treats as "no".
+	 */
+	dynamicSymbolSelectionAvailable?: boolean | null;
 }
 
 export interface SymbolSelectionConfig {

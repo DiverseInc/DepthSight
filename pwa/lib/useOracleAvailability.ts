@@ -46,6 +46,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../services/api";
+import type { DynamicSelectionCapability } from "./dynamicSelectionCapability";
 import {
 	oracleDefaultConfidencePercent,
 	oracleIsUsable,
@@ -76,6 +77,17 @@ export interface OracleAvailability {
 	 * confidence at all rather than making a number up.
 	 */
 	defaultConfidence: number | null;
+	/**
+	 * The server's capability DOCUMENT, as it stands.
+	 *
+	 * The DYNAMIC SYMBOL SELECTION capability comes from the SAME
+	 * endpoint and the SAME query, so it travels here rather than in
+	 * a second hook: one request, one answer, one cache entry. It is
+	 * undefined while the probe is unknown, which is how the client
+	 * tells "not known yet" from "the server says this deployment
+	 * cannot select symbols dynamically".
+	 */
+	capability?: OracleCapability & DynamicSelectionCapability;
 }
 
 export function useOracleAvailability(): OracleAvailability {
@@ -84,7 +96,10 @@ export function useOracleAvailability(): OracleAvailability {
 	// shared React Query cache is also what makes "one answer for every
 	// surface" literally true -- the launch modal and the strategy editor
 	// read the same entry instead of each fetching its own.
-	const { data, isFetched } = useQuery<OracleCapability, Error>({
+	const { data, isFetched } = useQuery<
+		OracleCapability & DynamicSelectionCapability,
+		Error
+	>({
 		queryKey: ["capabilities"],
 		queryFn: () => api.getCapabilities(),
 		// Never serve the answer from cache without the server's word.
@@ -109,5 +124,8 @@ export function useOracleAvailability(): OracleAvailability {
 		// The probe has answered -- successfully or not.
 		loaded: isFetched,
 		defaultConfidence: oracleDefaultConfidencePercent(data),
+	// The whole document, so a second capability can be read from
+	// the same answer without a second request.
+	capability: data,
 	};
 }

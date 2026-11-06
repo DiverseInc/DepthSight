@@ -28,6 +28,7 @@ import FoundationWeightsModal, {
 } from "../components/editor/FoundationWeightsModal";
 import InitializationBlock from "../components/editor/InitializationBlock";
 import { ICONS } from "../constants";
+import { dynamicSelectionIsUsable } from "../lib/dynamicSelectionCapability";
 import { useOracleAvailability } from "../lib/useOracleAvailability";
 import {
 	type StateKey,
@@ -78,7 +79,22 @@ const EditorScreen: React.FC<EditorScreenProps> = ({
 	// The oracle exists only when the SERVER has a real model loaded. The
 	// editor used to offer "Dynamic Filter by Oracle" unconditionally, on a
 	// server that logs "Oracle model not found" once per worker.
-	const { oracleAvailable: canUseOracle } = useOracleAvailability();
+	const { oracleAvailable: canUseOracle, capability } =
+		useOracleAvailability();
+
+	// DYNAMIC SYMBOL SELECTION IS A DEPLOYMENT QUESTION, NOT A
+	// PLAN QUESTION.
+	//
+	// The server refuses to start a dynamic symbol-selection strategy
+	// unless this deployment opted in
+	// (`bot_module.config.SYMBOL_SELECTION_ALLOW_DYNAMIC`, DEFAULT
+	// FALSE). This editor used to offer "Dynamic Filter by NATR" and
+	// "Dynamic Filter by Oracle" on EVERY deployment, so a customer
+	// could configure a mode the server refuses.
+	//
+	// So the client asks the server, and fails closed.
+	const dynamicSelectionAvailable =
+		dynamicSelectionIsUsable(capability);
 
 	const [name, setName] = useState(storeName);
 	const [description, setDescription] = useState(storeDescription);
@@ -333,14 +349,30 @@ const EditorScreen: React.FC<EditorScreenProps> = ({
 							className="w-full p-3 bg-[hsl(var(--secondary))] border border-[hsl(var(--border))] rounded-lg text-base text-[hsl(var(--foreground))] outline-none transition-all focus:border-[hsl(var(--primary))] focus:ring-1 focus:ring-[hsl(var(--primary))]"
 						>
 							<option value="STATIC">Static List</option>
-							<option value="DYNAMIC_NATR">Dynamic Filter by NATR</option>
+							{/* Both dynamic options are ALWAYS rendered, so that a
+							    strategy already saved as DYNAMIC_NATR or
+							    DYNAMIC_ORACLE still shows its own mode instead of a
+							    select whose value matches no option. Neither can be
+							    CHOSEN while this deployment cannot do dynamic
+							    selection -- the server would refuse the launch. */}
+							<option
+								value="DYNAMIC_NATR"
+								disabled={!dynamicSelectionAvailable}
+							>
+								{dynamicSelectionAvailable
+									? "Dynamic Filter by NATR"
+									: "Dynamic Filter by NATR (unavailable)"}
+							</option>
 							{/* The option is ALWAYS rendered, so that a strategy
 							    already saved as DYNAMIC_ORACLE still shows its own
 							    mode instead of a select whose value matches no
 							    option. It cannot be CHOSEN while there is no
 							    oracle model. */}
-							<option value="DYNAMIC_ORACLE" disabled={!canUseOracle}>
-								{canUseOracle
+							<option
+								value="DYNAMIC_ORACLE"
+								disabled={!canUseOracle || !dynamicSelectionAvailable}
+							>
+								{canUseOracle && dynamicSelectionAvailable
 									? "Dynamic Filter by Oracle"
 									: "Dynamic Filter by Oracle (unavailable)"}
 							</option>
@@ -350,6 +382,17 @@ const EditorScreen: React.FC<EditorScreenProps> = ({
 								{t(
 									"launchStrategyModal.oracleUnavailable",
 									"Oracle filter unavailable: this server has no oracle model deployed.",
+								)}
+							</p>
+						)}
+						{/* The dynamic modes are not offered when this deployment
+						    cannot do dynamic selection. Hiding them alone reads as
+						    "the screen is broken", so it is stated. */}
+						{!dynamicSelectionAvailable && (
+							<p className="text-xs text-[hsl(var(--muted-foreground))] mt-1">
+								{t(
+									"launchStrategyModal.dynamicUnavailable",
+									"Dynamic symbol selection is unavailable: this server cannot select symbols dynamically.",
 								)}
 							</p>
 						)}
