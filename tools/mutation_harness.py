@@ -31,7 +31,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -40,9 +42,9 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 WSL_PY = "$HOME/dstest/bin/python"
 
-# vitest (and the other runners) colour their output; the escape codes have
-# to come off before a summary line can be recognised.
-ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
+# vitest colours its output, and the colour codes sit in front of the summary
+# lines this harness reads.
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def sha256(p: Path) -> str:
@@ -105,48 +107,76 @@ def run_pytest(target: str, timeout: int = 1800) -> tuple[int, str]:
     return proc.returncode, summary
 
 
-def run_vitest(target: str, timeout: int = 1800) -> tuple[int, str]:
-    """Run the frontend's vitest suite on the HOST that owns node_modules.
+def run_command(argv: list[str], timeout: int = 1800) -> tuple[int, str]:
+    """Run a test command that is not pytest (used by front-end specs).
 
-    The frontend's dependencies are installed for Windows, so vitest has to
-    run on the host, not inside WSL. The summary is read from STDOUT only:
-    a stray "error" in stderr would otherwise look like a failing test.
+    The harness was written for pytest, but a front-end change has no pytest
+    target: its tests are run by vitest. A spec may therefore name the
+    command that runs its tests, and a non-zero exit code means the tests
+    failed -- which is exactly what "the mutant was caught" means.
 
-    A missing summary means vitest did not actually run. Reporting that as
-    "no failures" would be exactly the false green this harness exists to
-    prevent.
+    The command is run from the repository root. It is handed to the shell so
+    that `npm` resolves to `npm.cmd` on Windows and to `npm` on Linux.
     """
-    frontend = REPO / "frontend"
-    vitest = frontend / "node_modules" / "vitest" / "vitest.mjs"
-    if not vitest.exists():
-        return 3, (
-            "NO VITEST -- frontend/node_modules/vitest/vitest.mjs is not "
-            "installed, so the frontend tests could not be run."
+    if os.name == "nt":
+        line = subprocess.list2cmdline(argv)
+    else:
+        line = " ".join(shlex.quote(arg) for arg in argv)
+    try:
+        proc = subprocess.run(
+            line,
+            shell=True,
+            cwd=REPO,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
         )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 3, f"COMMAND DID NOT RUN: {exc}"
 
-    proc = subprocess.run(
-        ["node", str(vitest), "run", *target.split()],
-        cwd=str(frontend),
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-    )
-
+    out = (proc.stdout or "") + (proc.stderr or "")
     summary = ""
-    for line in reversed((proc.stdout or "").splitlines()):
-        # vitest colours its summary, so the codes have to come off before
-        # the line can be recognised.
-        stripped = ANSI_ESCAPE.sub("", line).strip()
-        if stripped.startswith("Tests ") or stripped.startswith("Test Files "):
+    for raw in reversed(out.splitlines()):
+        stripped = ANSI_RE.sub("", raw).strip()
+        if stripped.startswith("Test Files") or stripped.startswith("Tests "):
             summary = stripped
             break
-
     if not summary:
-        return 3, (
-            "NO VITEST SUMMARY -- vitest did not run. Output:\n"
-            + ((proc.stdout or "") + (proc.stderr or ""))[-400:]
-        )
+        # A missing summary means the command did not actually run the tests.
+        # Reporting this as "no failures" is the false green this harness
+        # exists to prevent.
+        tail = [
+            ANSI_RE.sub("", line).strip()
+            for line in out.splitlines()
+            if line.strip()
+        ][-3:]
+        return 3, "NO TEST SUMMARY -- the test command did not run. Output:\n" + "\n".join(tail)
+    if summary_ran_no_test(summary):
+        # Every test was SKIPPED. The command still exits 0, so this would
+        # be recorded as "the mutant SURVIVED" -- a false green, and the
+        # exact thing this harness exists to prevent. A run in which no
+        # test ran is a BROKEN run, not a passing one.
+        return 3, "ALL TESTS SKIPPED -- the test command ran no test: " + summary
     return proc.returncode, summary
+
+
+def summary_ran_no_test(summary: str) -> bool:
+    """Did the summary say that NO test actually ran?
+
+    A vitest run in which every test is skipped still exits 0:
+
+        Tests  139 skipped (139)
+
+    That is not a pass. The harness would otherwise record the mutant as
+    SURVIVED, which is a false green.
+
+    A run that executed SOME tests is fine, however many were skipped:
+
+        Tests  2 failed | 137 passed | 1 skipped (140)
+    """
+    if "skipped" not in summary:
+        return False
+    return "passed" not in summary
 
 
 def eol_variants(text: str) -> list[bytes]:
@@ -167,21 +197,21 @@ def eol_variants(text: str) -> list[bytes]:
 def apply(spec_path: Path) -> int:
     spec = load_spec(spec_path)
     test_target = spec.get("pytest_target", "tests/")
+    # A spec may name a test command instead of a pytest target. The harness
+    # was written for pytest; a front-end change has no pytest target, and
+    # this keeps those specs on the same tool (same snapshot, same SHA-256
+    # revert check, same SKIP-is-a-failure rule).
+    command = spec.get("command")
     timeout = spec.get("timeout_s", 1800)
-    # A spec that guards a FRONTEND guarantee names the vitest file instead.
-    # The frontend's dependencies are installed for the host, so the vitest
-    # runner has to run there and not under WSL.
-    vitest_target = spec.get("vitest_target")
 
     # Snapshot every file the spec touches BEFORE anything is modified.
     files = sorted({REPO / m["file"] for m in spec["mutations"]})
     originals = {f: f.read_bytes() for f in files}
     digests = {f: hashlib.sha256(b).hexdigest() for f, b in originals.items()}
 
-    if vitest_target:
-        print(f"spec: {spec_path.name}   vitest target: {vitest_target}")
-    else:
-        print(f"spec: {spec_path.name}   pytest target: {test_target}")
+    print(f"spec: {spec_path.name}   pytest target: {test_target}")
+    if command:
+        print(f"  test command: {' '.join(command)}")
     for f in files:
         crlf_n = originals[f].count(b"\r\n")
         print(f"  snapshot {f.name}: {len(originals[f])} bytes, {crlf_n} CRLF")
@@ -209,23 +239,32 @@ def apply(spec_path: Path) -> int:
                 continue
 
             rel.write_bytes(originals[rel].replace(needle, repl, 1))
-            if vitest_target:
-                rc, summary = run_vitest(vitest_target, timeout)
+            if command:
+                rc, summary = run_command(command, timeout)
+                # A non-zero exit code means the test command reported a
+                # failure, which is what "the mutant was caught" means.
+                killed = rc != 0
+                broken = rc == 3
+                broken_message = (
+                    "ABORT: the test command did not produce a summary, so no "
+                    "mutation result is trustworthy."
+                )
             else:
                 rc, summary = run_pytest(test_target, timeout)
+                killed = ("failed" in summary) or ("error" in summary)
+                broken = rc == 3
+                broken_message = (
+                    "ABORT: pytest did not produce a summary, so no mutation "
+                    "result is trustworthy."
+                )
 
-            if rc == 3:
+            if broken:
                 rel.write_bytes(originals[rel])
                 print(f"BROKEN  {label}")
                 print(f"          {summary}")
-                print(
-                    "ABORT: pytest did not produce a summary, so no mutation "
-                    "result is trustworthy.",
-                    file=sys.stderr,
-                )
+                print(broken_message, file=sys.stderr)
                 return 2
 
-            killed = ("failed" in summary) or ("error" in summary)
             if not killed:
                 if m.get("expected_survivor"):
                     expected.append(label)
