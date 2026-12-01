@@ -18,6 +18,38 @@
 # The dashboard uses these to render a per-strategy candle-flow indicator so
 # users can tell at a glance whether their bots are receiving data. Without
 # this, "is it actually working?" is guesswork.
+#
+# FIX 2026-12-01: the system-status summary distinguishes a MISSING heartbeat
+# from an unreadable one.
+#
+# The heartbeat key carries a 600 s TTL, so its ABSENCE is not ignorance --
+# it is positive evidence that the stream delivered no candle for more than
+# ten minutes. The old code reported that as "unknown" and let it force
+# "degraded" forever, which is how one dead DUPLICATE label of a live market
+# ("BTCUSDT" beside "BTC-USDT", both meaning BTC/USDT:USDT) kept the panel
+# red while the market itself was streaming fine. The summary now says which
+# of the two it is:
+#
+#   live      -- a heartbeat younger than 1.5x the timeframe.
+#   stale     -- a heartbeat older than 1.5x the timeframe: the stream
+#                stopped RECENTLY and is still inside its TTL. A problem.
+#   silent    -- a heartbeat older than 5x the timeframe. A problem.
+#   expired   -- NO heartbeat key at all: no candle for more than the 600 s
+#                TTL. A problem, UNLESS another member covers the same market
+#                and timeframe, in which case it is reported as:
+#   duplicate -- no heartbeat, but a LIVE member for the same market and
+#                timeframe exists. This member is a leftover label of a
+#                stream that IS flowing, so it is counted separately and
+#                does NOT degrade the verdict.
+#
+# A genuine outage is still reported: when the live member dies too, no live
+# sibling remains and the expired member degrades the panel.
+#
+# NOTE: the per-stream endpoint (/candle-health) keeps the older vocabulary
+# ("live"/"stale"/"silent"/"unknown") because its `status` field is a
+# published, enum-typed API contract (api/schemas.py + the dashboard's
+# CandleHealthStatus type). It reports what it knows about THAT member; the
+# summary above is what the panel's verdict is made of.
 
 import json
 import logging
@@ -32,6 +64,7 @@ from .. import models, schemas
 from ..dependencies import get_current_user
 from ..redis_client import get_redis_client
 from bot_module import config as bot_config
+from bot_module.symbol_identity import canonical_market_symbol
 
 logger = logging.getLogger(__name__)
 
@@ -62,10 +95,16 @@ def _parse_stream_key(stream_key: str) -> Optional[Dict[str, str]]:
 
 
 def _classify(seconds: Optional[float], timeframe: str) -> str:
-    """Map seconds-since-last-candle to live/stale/silent/unknown.
+    """Map seconds-since-last-candle to live/stale/silent.
 
     Thresholds scale with timeframe so a 1m stream is judged by seconds while
     a 4h stream is judged by hours. This is a UX indicator, not a circuit breaker.
+
+    `seconds is None` means "no usable heartbeat" -- the key is missing
+    (expired) or its value is unreadable. The caller decides what that means:
+    the per-stream endpoint publishes it as "unknown", while the system-status
+    summary distinguishes a missing key ("expired": evidence of silence) from
+    an unreadable one ("unknown": genuinely not known).
     """
     if seconds is None:
         return "unknown"
@@ -98,13 +137,19 @@ def _split_symbols(s: str) -> List[str]:
     "No symbols" (the publisher's honest label for a strategy whose
     resolved pool is empty). Parsing either as a symbol would tag a
     stream with a symbol that does not exist.
+
+    The symbols are returned in their CANONICAL form (bot_module/symbol_identity.py)
+    so they can be compared with the registry members, which are published
+    under the canonical label. A strategy configured with "BTC-USDT" and a
+    stream published as "BTCUSDT" are the SAME market and must find each
+    other.
     """
     if not isinstance(s, str):
         return []
     if "Dynamic" in s or s.strip() in ("No symbols", "None"):
         return []
     parts = [p.strip().upper().replace("/", "").replace(":", "") for p in s.split(",")]
-    return [p for p in parts if p]
+    return [canonical_market_symbol(p) for p in parts if p]
 
 
 @router.get("/candle-health", response_model=schemas.CandleHealthResponse)
@@ -187,7 +232,10 @@ async def get_candle_health(
         #    still show all active streams below if no static matches).
         relevant: List[Tuple[Dict[str, str], Optional[Dict[str, Any]]]] = []
         for parsed in active_streams:
-            sym = parsed["symbol"]
+            # Canonical identity for the OWNER lookup: the strategy list and
+            # the registry speak different spellings of the same market
+            # ("BTC-USDT" in a config, "BTCUSDT" in the stream key).
+            sym = canonical_market_symbol(parsed["symbol"])
             owner = user_symbol_to_strategy.get(sym)
             if owner:
                 relevant.append((parsed, owner))
@@ -252,10 +300,35 @@ async def get_candle_health(
 
 
 # Severity ordering for a stream's candle-flow state. `silent` is the worst
-# (a subscribed stream that is delivering nothing); `unknown` means we have no
-# heartbeat at all, which is NOT the same as healthy and must not be reported
-# as such.
-_STREAM_SEVERITY = {"live": 0, "stale": 1, "unknown": 2, "silent": 3}
+# (a subscribed stream that is delivering nothing); `expired` means the
+# heartbeat key is gone, which is evidence of silence rather than ignorance;
+# `unknown` means the heartbeat exists but could not be read. `duplicate`
+# is a leftover label of a stream that IS flowing -- it is not a problem, so
+# it sorts with the healthy streams.
+_STREAM_SEVERITY = {
+    "live": 0,
+    "duplicate": 0,
+    "stale": 1,
+    "expired": 2,
+    "unknown": 2,
+    "silent": 3,
+}
+
+# How each state is named in the human-readable detail string.
+_STREAM_STATE_LABELS = {
+    "live": "live",
+    "stale": "stale",
+    "silent": "silent",
+    "expired": "expired",
+    "duplicate": "duplicate label of a live stream",
+    "unknown": "unknown",
+}
+
+# The order the states are listed in the detail string.
+_STREAM_STATE_ORDER = ("live", "stale", "silent", "expired", "duplicate", "unknown")
+
+# The states that mean "something is wrong with this stream".
+_STREAM_PROBLEM_STATES = ("silent", "stale", "expired", "unknown")
 
 
 async def summarize_kline_stream_health(
@@ -278,11 +351,20 @@ async def summarize_kline_stream_health(
                  Deliberately NOT "ok": we have no evidence either way, and
                  reporting "ok" would be a health line that always agrees
                  with itself.
-      ok       -- every subscribed stream is live.
-      degraded -- some stream is stale, or we have no heartbeat for it.
+      ok       -- every subscribed stream is live, or is a duplicate label of
+                 a live stream.
+      degraded -- some stream is stale, or its heartbeat key expired with no
+                 live stream covering the same market and timeframe.
       error    -- at least one subscribed stream is silent: it is marked
                  active but is delivering nothing. This is the exact failure
                  that left strategies "running" with a frozen balance.
+
+    FIX 2026-12-01: a member whose heartbeat key is MISSING is not "unknown".
+    The key carries a 600 s TTL, so its absence proves the stream delivered no
+    candle for more than ten minutes. When another member covers the same
+    market and timeframe and IS live, the missing member is a leftover
+    duplicate label of a flowing stream and is reported separately
+    ("duplicate") instead of forcing the panel to "degraded" forever.
     """
     now_ms = int(time.time() * 1000) if now_ms is None else now_ms
 
@@ -299,7 +381,14 @@ async def summarize_kline_stream_health(
     if total == 0:
         return {
             "status": "idle",
-            "counts": {"live": 0, "stale": 0, "silent": 0, "unknown": 0},
+            "counts": {
+                "live": 0,
+                "stale": 0,
+                "silent": 0,
+                "expired": 0,
+                "duplicate": 0,
+                "unknown": 0,
+            },
             "total": 0,
             "detail": "No kline streams subscribed (no strategies running).",
             "worst": [],
@@ -314,17 +403,42 @@ async def summarize_kline_stream_health(
     ]
     raw_values = await app_redis.mget(redis_keys)
 
-    counts = {"live": 0, "stale": 0, "silent": 0, "unknown": 0}
+    counts = {
+        "live": 0,
+        "stale": 0,
+        "silent": 0,
+        "expired": 0,
+        "duplicate": 0,
+        "unknown": 0,
+    }
     per_stream = []
+    market_keys: List[Tuple[str, str, str, str]] = []
+    states: List[str] = []
     for parsed, raw in zip(parsed_list, raw_values):
         seconds: Optional[float] = None
-        if raw:
+        if raw is not None:
             try:
                 seconds = max(0.0, (now_ms - int(raw)) / 1000.0)
             except (TypeError, ValueError):
                 seconds = None
-        state = _classify(seconds, parsed["timeframe"])
-        counts[state] = counts.get(state, 0) + 1
+        if raw is None:
+            # The heartbeat key is GONE. It carries a TTL of
+            # MARKET_DATA_CANDLE_HEALTH_TTL_SECONDS (600 s), so a missing key
+            # is positive EVIDENCE that this stream delivered no candle for
+            # more than that -- not "we do not know". An unreadable value
+            # (raw is not None but does not parse) stays "unknown".
+            state = "expired"
+        else:
+            state = _classify(seconds, parsed["timeframe"])
+        states.append(state)
+        market_keys.append(
+            (
+                parsed["exchange"],
+                parsed["market_type"],
+                canonical_market_symbol(parsed["symbol"]),
+                parsed["timeframe"],
+            )
+        )
         per_stream.append(
             {
                 "symbol": parsed["symbol"],
@@ -336,20 +450,43 @@ async def summarize_kline_stream_health(
             }
         )
 
+    # A member with no heartbeat is only an OUTAGE if nothing else covers its
+    # market and timeframe. If a LIVE member exists for the same market (the
+    # canonical label, so "BTCUSDT" and "BTC-USDT" are the same market) and
+    # the same timeframe, this member is a leftover DUPLICATE label of a
+    # stream that IS flowing: the market has data, so it must not keep the
+    # panel red.
+    live_markets = {
+        market_key
+        for market_key, state in zip(market_keys, states)
+        if state == "live"
+    }
+    for index, state in enumerate(states):
+        if state == "expired" and market_keys[index] in live_markets:
+            states[index] = "duplicate"
+            per_stream[index]["status"] = "duplicate"
+
+    for state in states:
+        counts[state] = counts.get(state, 0) + 1
+
     worst_states = sorted(
         per_stream, key=lambda s: _STREAM_SEVERITY.get(s["status"], 9), reverse=True
     )
 
     if counts.get("silent"):
         status = "error"
-    elif counts.get("stale") or counts.get("unknown"):
+    elif counts.get("stale") or counts.get("expired") or counts.get("unknown"):
         status = "degraded"
     else:
         status = "ok"
 
-    parts = [f"{counts[k]} {k}" for k in ("live", "stale", "silent", "unknown") if counts.get(k)]
+    parts = [
+        f"{counts[k]} {_STREAM_STATE_LABELS.get(k, k)}"
+        for k in _STREAM_STATE_ORDER
+        if counts.get(k)
+    ]
     detail = f"{', '.join(parts)} of {total} kline streams."
-    offenders = [s for s in worst_states if s["status"] in ("silent", "unknown")][:3]
+    offenders = [s for s in worst_states if s["status"] in _STREAM_PROBLEM_STATES][:3]
     if offenders:
         named = ", ".join(
             f"{o['symbol']}@{o['timeframe']} ({o['status']})" for o in offenders

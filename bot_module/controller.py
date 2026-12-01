@@ -7398,7 +7398,19 @@ class TradingController:
                         f"event symbol={symbol}"
                     )
                     continue
-            elif symbol not in symbols_for_instance:
+            elif not any(
+                self._symbols_refer_to_same_market(pool_symbol, symbol)
+                for pool_symbol in symbols_for_instance
+            ):
+                # The pool is compared CANONICALLY, exactly like the pin above.
+                # The subscriber publishes ONE canonical label per market (see
+                # bot_module/symbol_identity.py), so the event carries
+                # "BTCUSDT" for a market the pool may spell "BTC-USDT".
+                # Comparing the pool verbatim discarded every candle of that
+                # market for a pool-only strategy -- the same defect the pin
+                # branch was fixed for, and the reason the subscriber and the
+                # matcher must agree (AGENTS.md: "all copies must handle the
+                # same special cases").
                 rejections.append(
                     f"{strategy_name}: symbol not monitored "
                     f"(mode={mode}, pool_size={len(symbols_for_instance)})"

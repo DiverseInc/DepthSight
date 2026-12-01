@@ -22,6 +22,7 @@ import math
 import uuid
 
 from bot_module import config
+from bot_module.symbol_identity import canonical_market_symbol
 from .data_loader import download_klines, download_open_interest  # Ensure imported
 from .utils import (
     calculate_scalper_natr,
@@ -253,14 +254,17 @@ def _kline_cache_key(
     exchange: str = "binance",
     market_type: Optional[str] = None,
 ) -> str:
-    return f"{exchange}:{_normalize_market_type_for_cache(market_type)}:{symbol.upper()}:{timeframe}"
+    # Canonical label (bot_module/symbol_identity.py): ONE market must have ONE
+    # cache key, or the two spellings of it ("BTCUSDT" / "BTC-USDT") read and
+    # write different slots and the reader sees an empty series.
+    return f"{exchange}:{_normalize_market_type_for_cache(market_type)}:{canonical_market_symbol(symbol)}:{timeframe}"
 
 
 def _trade_cache_key(
     symbol: str, exchange: str = "binance", market_type: Optional[str] = None
 ) -> str:
     return (
-        f"{exchange}:{_normalize_market_type_for_cache(market_type)}:{symbol.upper()}"
+        f"{exchange}:{_normalize_market_type_for_cache(market_type)}:{canonical_market_symbol(symbol)}"
     )
 
 
@@ -765,7 +769,7 @@ class DataConsumer:
     async def _get_kline_history_legacy(
         self, symbol: str, timeframe: str, limit: int = DEFAULT_KLINE_CACHE_SIZE_CONFIG
     ) -> Optional[pd.DataFrame]:
-        cache_key = f"{symbol.upper()}:{timeframe}"
+        cache_key = f"{canonical_market_symbol(symbol)}:{timeframe}"
         log_prefix_get = f"[DataConsumerGetKline:{cache_key}]"
         df: Optional[pd.DataFrame] = None
         # Using GLOBAL cache for multi-user mode
@@ -833,7 +837,10 @@ class DataConsumer:
         ):
             exchange_id = f"{exchange_id}_testnet"
         cache_key = _kline_cache_key(
-            symbol, timeframe, exchange_id, market_type or self._effective_market_type()
+            canonical_market_symbol(symbol),
+            timeframe,
+            exchange_id,
+            market_type or self._effective_market_type(),
         )
         log_prefix_get = f"[DataConsumerGetKline:{cache_key}]"
         data_list: List[Tuple[Any, ...]] = []
@@ -870,7 +877,7 @@ class DataConsumer:
                     f"{log_prefix_get} Returning EMPTY or None DataFrame from cache after processing. Deque length was {deque_len}."
                 )
                 return empty_df
-            legacy_cache_key = f"{symbol.upper()}:{timeframe}"
+            legacy_cache_key = f"{canonical_market_symbol(symbol)}:{timeframe}"
             if legacy_cache_key != cache_key:
                 cache_deque = _global_kline_cache.get(legacy_cache_key)
                 if cache_deque:
@@ -941,7 +948,7 @@ class DataConsumer:
     async def get_latest_depth(
         self, symbol: str, market_type_requested: Optional[str] = None
     ) -> Optional[Dict[str, Any]]:
-        uc_symbol = symbol.upper()
+        uc_symbol = canonical_market_symbol(symbol)
 
         # Normalization of market_type_requested for the cache key
         market_type_for_cache_lookup = (
@@ -1007,7 +1014,7 @@ class DataConsumer:
         Gets the latest aggTrade deals from the global cache _global_agg_trade_deques.
         IMPORTANT: Data is written to _global_agg_trade_deques, not to _aggtrade_cache_df!
         """
-        uc_symbol = symbol.upper()
+        uc_symbol = canonical_market_symbol(symbol)
 
         # Reading from the global cache where data is actually written
         trade_deque = _global_agg_trade_deques.get(uc_symbol)
@@ -1048,7 +1055,7 @@ class DataConsumer:
         Gets the latest aggTrade deals from the global cache _global_agg_trade_deques.
         IMPORTANT: Data is written to _global_agg_trade_deques, not to _aggtrade_cache_df!
         """
-        uc_symbol = symbol.upper()
+        uc_symbol = canonical_market_symbol(symbol)
         executor = self._executor_for_market(market_type)
         exchange_id = (
             getattr(executor, "exchange_id", "binance") if executor else "binance"
@@ -1119,7 +1126,7 @@ class DataConsumer:
         was simply never wired into the live consumer.
         """
         async with self._data_cache_lock:
-            df = self._open_interest_cache.get(symbol.upper())
+            df = self._open_interest_cache.get(canonical_market_symbol(symbol))
             if df is not None and not df.empty:
                 return df.iloc[-limit:].copy()
 
@@ -1223,8 +1230,16 @@ class DataConsumer:
         needs_companion_orderbook: bool = False,
         market_type: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
-        uc_symbol = symbol.upper()
-        lc_symbol = symbol.lower()
+        # ONE canonical label per market (bot_module/symbol_identity.py).
+        # A strategy can name the same market two ways at once -- the pinned
+        # "BTCUSDT" and the pool's "BTC-USDT" -- and keying the stream by the
+        # RAW string produced two subscriptions for one market, under two
+        # labels. Only one of them can hold the exchange channel, so the
+        # loser never delivered a candle and the health panel reported it as
+        # a dead stream forever. Canonicalising here collapses both spellings
+        # onto ONE stream key, hence ONE subscription and ONE heartbeat.
+        uc_symbol = canonical_market_symbol(symbol)
+        lc_symbol = uc_symbol.lower()
         effective_market_type = _normalize_market_type_for_cache(
             market_type or self._effective_market_type()
         )
@@ -1862,7 +1877,11 @@ class DataConsumer:
         needs_companion_orderbook: bool = False,
         market_type: Optional[str] = None,
     ) -> None:
-        uc_symbol = symbol.upper()
+        # Canonical label for the market (see bot_module/symbol_identity.py):
+        # the metrics map, the published subscribe command and the stream key
+        # must all speak the SAME spelling, or the two labels of one market
+        # end up as two subscriptions again.
+        uc_symbol = canonical_market_symbol(symbol)
         if required_metrics:
             async with self._metrics_lock:
                 self._required_metrics[uc_symbol].update(required_metrics)
@@ -2001,9 +2020,9 @@ class DataConsumer:
                 {
                     "type": "unsubscribe",
                     "subscriber_id": self._market_data_subscriber_id,
-                    "subscription_key": f"{data_type_key}:{symbol.upper()}:{_normalize_market_type_for_cache(first.get('market_type'))}:1",
+                    "subscription_key": f"{data_type_key}:{canonical_market_symbol(symbol)}:{_normalize_market_type_for_cache(first.get('market_type'))}:1",
                     "data_type_key": first.get("data_type_key") or data_type_key,
-                    "symbol": first.get("symbol") or symbol.upper(),
+                    "symbol": first.get("symbol") or canonical_market_symbol(symbol),
                     "market_type": first.get("market_type"),
                     "stream_keys": removed_specs,
                 }
@@ -2034,22 +2053,19 @@ class DataConsumer:
         the spot orderbook for futures trading (and vice versa). Subscription to companion
         occurs ONLY if the strategy explicitly requires it (there are orderbook blocks).
         """
-        uc_symbol = symbol.upper()
+        # Canonical label for the market (see bot_module/symbol_identity.py).
+        # The direct (non-Redis) path must publish the SAME spelling as the
+        # Redis path, or the two spellings of one market become two
+        # subscriptions under two labels -- only one of which can hold the
+        # exchange channel.
+        uc_symbol = canonical_market_symbol(symbol)
         if required_metrics:
             async with self._metrics_lock:
                 self._required_metrics[uc_symbol].update(required_metrics)
                 logger.debug(
                     f"[DataSubEnsure:{uc_symbol}] Updated required metrics. Now: {self._required_metrics[uc_symbol]}"
                 )
-        uc_symbol = symbol.upper()
-        if required_metrics:
-            async with self._metrics_lock:
-                self._required_metrics[uc_symbol].update(required_metrics)
-                logger.debug(
-                    f"[DataSubEnsure:{uc_symbol}] Updated required metrics. Now: {self._required_metrics[uc_symbol]}"
-                )
-        uc_symbol = symbol.upper()
-        lc_symbol = symbol.lower()
+        lc_symbol = uc_symbol.lower()
         log_prefix = f"[DataSubEnsure:{data_type_key}:{uc_symbol}]"
 
         at_least_one_subscription_made = False
@@ -2510,7 +2526,7 @@ class DataConsumer:
         which contains enriched data (indicators, metrics).
         We use the global cache for multi-user mode.
         """
-        uc_symbol = symbol.upper()
+        uc_symbol = canonical_market_symbol(symbol)
         async with _global_pairs_lock:
             if uc_symbol in _global_active_pairs:
                 result = _global_active_pairs[uc_symbol].copy()
@@ -2960,8 +2976,8 @@ class DataConsumer:
             await self._remove_subscription_via_redis(data_type_key, symbol)
             return
 
-        uc_symbol = symbol.upper()
-        lc_symbol = symbol.lower()
+        uc_symbol = canonical_market_symbol(symbol)
+        lc_symbol = uc_symbol.lower()
         log_prefix = f"[DataSubRemove:{data_type_key}:{uc_symbol}]"
 
         stream_ids_to_stop: List[str] = []
@@ -3171,15 +3187,18 @@ class DataConsumer:
 
     async def remove_all_subscriptions_for_symbol(self, symbol: str):
         if self._use_redis_market_data:
-            uc_symbol = symbol.upper()
+            uc_symbol = canonical_market_symbol(symbol)
             for stream_key, spec in list(self._redis_market_stream_specs.items()):
-                if str(spec.get("symbol", "")).upper() == uc_symbol:
+                # Compared CANONICALLY: a subscription created before the
+                # one-label-per-market fix carries the raw spelling
+                # ("BTC-USDT"), and it must still be removable.
+                if canonical_market_symbol(str(spec.get("symbol", ""))) == uc_symbol:
                     await self._remove_subscription_via_redis(
                         str(spec.get("data_type_key") or ""), uc_symbol
                     )
             return
 
-        uc_symbol = symbol.upper()
+        uc_symbol = canonical_market_symbol(symbol)
         logger.info(f"[DataSubMgmt] Removing ALL subscriptions for symbol: {uc_symbol}")
         binance_stream_ids_to_remove = []
         async with self._binance_market_data_ws_lock:  # Collecting keys under lock
@@ -3750,7 +3769,7 @@ class DataConsumer:
         exchange_id: str = "binance",
     ):
         """Recalculates all tape metrics for the given symbol."""
-        uc_symbol = symbol.upper()
+        uc_symbol = canonical_market_symbol(symbol)
         normalized_market_type = _normalize_market_type_for_cache(
             market_type or self._effective_market_type()
         )
@@ -3964,7 +3983,7 @@ class DataConsumer:
         [FLEXIBLE VERSION]
         Recalculates only the necessary indicators for the symbol and timeframe.
         """
-        uc_symbol = symbol.upper()
+        uc_symbol = canonical_market_symbol(symbol)
 
         async with self._metrics_lock:
             required_for_symbol = self._required_metrics.get(uc_symbol, set())
@@ -4443,7 +4462,7 @@ class DataConsumer:
         market_type: Optional[str] = None,
         exchange_id: str = "binance",
     ):
-        uc_symbol = symbol.upper()
+        uc_symbol = canonical_market_symbol(symbol)
         log_prefix_base = f"[CacheUpdate:{data_type_key}:{uc_symbol}]"
 
         # 1. UPDATING GLOBAL CACHES (for multi-user mode)
