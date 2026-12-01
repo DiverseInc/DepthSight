@@ -143,13 +143,30 @@ def _split_symbols(s: str) -> List[str]:
     under the canonical label. A strategy configured with "BTC-USDT" and a
     stream published as "BTCUSDT" are the SAME market and must find each
     other.
+
+    FIX 2026-12-01: the canonicaliser is applied to the RAW spelling, never
+    to a pre-stripped one. The owner map and the registry lookup must ask for
+    the SAME key, and the pre-stripping broke that: it removed "/" and ":"
+    first, so the ":USDT" settle suffix the canonicaliser recognises was gone
+    before it ever saw the symbol --
+
+        "BTC/USDT:USDT" -> "BTCUSDT:USDT" -> "BTCUSDTUSDT" -> "BTCUSDTUSDT"
+
+    -- a market that exists nowhere else, while the registry lookup asked for
+    "BTCUSDT". A ccxt-spelled strategy therefore lost its stream ownership in
+    /candle-health (the entry came back with no strategy_id and no
+    strategy_name). One canonicaliser, one key.
     """
     if not isinstance(s, str):
         return []
     if "Dynamic" in s or s.strip() in ("No symbols", "None"):
         return []
-    parts = [p.strip().upper().replace("/", "").replace(":", "") for p in s.split(",")]
-    return [canonical_market_symbol(p) for p in parts if p]
+    out: List[str] = []
+    for part in s.split(","):
+        canonical = canonical_market_symbol(part.strip())
+        if canonical:
+            out.append(canonical)
+    return out
 
 
 @router.get("/candle-health", response_model=schemas.CandleHealthResponse)
