@@ -49,10 +49,12 @@ from api.routes.market_data_health import (
 from bot_module import config as bot_config
 from bot_module.symbol_identity import canonical_market_symbol
 
-# "Now", so the heartbeat below is five seconds old and the stream reads
-# "live" -- the endpoint takes its own now, so a frozen timestamp would
-# make the stream look stale.
-NOW_MS = int(time.time() * 1000)
+# NO module-level timestamp here on purpose: the endpoint takes its own "now"
+# when it answers, so a timestamp frozen at import time ages out on a slow
+# machine - the CI suite runs for minutes, and there the heartbeat was already
+# ten minutes old, so the stream read "silent" instead of "live" and this
+# test failed for a reason that had nothing to do with the defect it guards.
+# The heartbeat is stamped per call instead.
 
 USER_ID = "7"
 
@@ -115,7 +117,11 @@ def _redis_with_strategy(symbol):
         [REGISTRY_MEMBER],
         strategy_payloads={"depthsight:state:strategies:7:s-1": [_strategy(symbol)]},
         heartbeats={
-            _heartbeat_key("okx", "futures_usdtm", "BTCUSDT", "1m"): str(NOW_MS - 5_000)
+            # Stamped NOW, when this fake is built: five seconds old, so the
+            # stream reads "live" no matter how long the suite has been running.
+            _heartbeat_key("okx", "futures_usdtm", "BTCUSDT", "1m"): str(
+                int(time.time() * 1000) - 5_000
+            )
         },
     )
 
