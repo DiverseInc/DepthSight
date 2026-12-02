@@ -63,11 +63,26 @@ def canonical_market_symbol(symbol: Optional[str]) -> str:
     if not symbol:
         return ""
     # The order of these replacements is the historical
-    # CcxtExecutor._to_legacy_symbol order and must not change: the
-    # ":USDT"/":USDC" suffixes are stripped BEFORE the upper-casing, and the
-    # "-" separator is removed AFTER the "-SWAP" suffix has been dropped by
-    # the trailing "SWAP" check below.
-    s = symbol.replace("/", "").replace(":USDT", "").replace(":USDC", "").upper()
+    # CcxtExecutor._to_legacy_symbol order: the ":USDT"/":USDC" suffixes are
+    # stripped BEFORE the "-" separator is removed, and the "-" separator is
+    # removed BEFORE the trailing "SWAP" check below.
+    #
+    # FIX 2026-12-01 (panel-proven): the symbol is upper-cased FIRST.
+    # The historical order stripped a CASE-SENSITIVE ":USDT" and only upper-cased
+    # afterwards, so a lowercase ccxt spelling kept its ":usdt" and was
+    # canonicalised into a market that exists nowhere else:
+    #
+    #     "btc/usdt:usdt" -> "BTCUSDT:USDT"   (not "BTCUSDT")
+    #
+    # That breaks this module's own contract -- ONE canonical label per market --
+    # because the same market then has two identities ("BTCUSDT" from a pinned
+    # config and "BTCUSDT:USDT" from the ccxt spelling), which is exactly the
+    # duplicate-subscription defect this module exists to remove. It also
+    # silently broke the /candle-health owner map when commit 25964b9 removed the
+    # ".upper()" that _split_symbols used to apply before calling in here.
+    # Upper-casing first makes the settle-suffix strip case-insensitive and
+    # changes NOTHING for any uppercase spelling, which is the normal case.
+    s = symbol.upper().replace("/", "").replace(":USDT", "").replace(":USDC", "")
     s = s.replace("-", "")
     if s.endswith("SWAP"):
         s = s[:-4]
