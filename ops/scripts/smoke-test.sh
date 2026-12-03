@@ -96,31 +96,47 @@ check_offer_certificate() {
 # restarting must not raise a false alarm about a dead api.
 # ---------------------------------------------------------------------------
 API_STATUS_CODE=""
+API_STATUS=""
 
-# Does the body the api returned say that the api is ok?
+# The api's OWN severity vocabulary (api/routes/diagnostics.py:159-166):
 #
-# The answer is read from the body, not from the status code, so the app
-# shell cannot pass as a healthy api.
+#   ok / idle   -> everything is fine (idle = nothing is subscribed)
+#   degraded    -> a component is degraded: ONE market-data stream went
+#                  stale, while the api itself is alive and serving 200s
+#   error       -> a component is BROKEN: the database, the task queue or
+#                  the market feed itself
 #
-# It reads the OVERALL status -- the first level of the "data" object -- and
-# not any "status" anywhere in the body. A plain search for "status":"ok"
-# is wrong: the live body carries a status per COMPONENT as well
+# The check FAILS on "error" and on an api that does not answer at all, and
+# REPORTS "degraded" in the log without failing the run. That split is
+# deliberate: the alert file is the owner's one signal that the site is
+# BROKEN, and a feed that went stale for a minute must not turn it into
+# noise that fires every five minutes -- an alert that always fires is an
+# alert nobody reads, and the next real outage would be missed. The
+# degraded state is still reported on every run, and /api/v1/status
+# publishes it.
+#
+# The status is read from the OVERALL status -- the first level of the
+# "data" object -- and not any "status" anywhere in the body. A plain
+# search for "status":"ok" is wrong: the live body carries a status per
+# COMPONENT as well
 #
 #   {"data":{"status":"ok",...,"components":[
 #      {"name":"database_connection","status":"ok",...},...]}}
 #
 # so a body whose overall status is "degraded" while a component still
-# says "ok" would pass a plain search. The api is not healthy then, and the
-# check has to say so.
+# says "ok" would pass a plain search.
 #
 # The body is read with POSIX tools only, because the ops sidecar runs
 # alpine:3.19 with busybox: busybox sed/grep do NOT support [[:space:]]
-# (MEASURED on busybox 1.36.1: "sed: bad regex ... Unknown character class
-# name"), and a parse that only works under GNU tools would report a
-# HEALTHY api as dead, every five minutes, forever. So the whitespace is
-# removed with tr instead, which makes a compact body and a pretty-printed
-# one read exactly the same way.
-api_body_reports_ok() {
+# (MEASURED on busybox 1.36.1: "sed: bad regex '...[[:space:]]...': Unknown
+# character class name"), and a parse that only works under GNU tools would
+# report a HEALTHY api as dead -- every five minutes, forever. So the
+# whitespace is removed with tr instead, which makes a compact body and a
+# pretty-printed one read exactly the same way.
+#
+# Prints the overall status the api reported, or nothing when the body
+# carries no status at all.
+api_body_status() {
     local flat
     flat=$(tr -d ' \t\r\n' < "$1")
     # Only the FIRST level of the "data" object is read: the bracket
@@ -130,17 +146,24 @@ api_body_reports_ok() {
     printf '%s' "$flat" \
         | grep -o '"data":{[^{}]*' \
         | head -1 \
-        | grep -q '"status":"ok"'
+        | grep -o '"status":"[^"]*"' \
+        | head -1 \
+        | sed 's/"status":"//; s/"$//'
 }
 
 check_api_status() {
-    local attempt body
+    local attempt body status
     attempt=1
     while [ "$attempt" -le 3 ]; do
         body=$(mktemp)
         API_STATUS_CODE=$(curl -sk -o "$body" -w "%{http_code}" --max-time 10 "$API_URL/status" 2>/dev/null) || API_STATUS_CODE="000"
-        if [ "$API_STATUS_CODE" = "200" ] && api_body_reports_ok "$body"; then
+        status=""
+        if [ "$API_STATUS_CODE" = "200" ]; then
+            status=$(api_body_status "$body")
+        fi
+        if [ -n "$status" ] && [ "$status" != "error" ]; then
             rm -f "$body"
+            API_STATUS="$status"
             return 0
         fi
         rm -f "$body"
@@ -150,7 +173,7 @@ check_api_status() {
         attempt=$((attempt + 1))
     done
 
-    echo "  [FAIL] GET $API_URL/status -> $API_STATUS_CODE (the api did not return 200 with status ok)"
+    echo "  [FAIL] GET $API_URL/status -> $API_STATUS_CODE (the api did not return 200 with a usable status)"
     FAIL=1
     return 1
 }
@@ -171,7 +194,11 @@ check_api_status() {
     #    dead api: during the 2026-12-02 -> 2026-12-03 outage it answered
     #    502 while the site root answered 200 for the whole outage.
     if check_api_status; then
-        echo "  [ok] GET $API_URL/status -> $API_STATUS_CODE (the api answered: status ok)"
+        if [ "$API_STATUS" = "degraded" ]; then
+            echo "  [ok] GET $API_URL/status -> $API_STATUS_CODE (the api is up, but it reports status degraded: a component is degraded, the api itself is serving)"
+        else
+            echo "  [ok] GET $API_URL/status -> $API_STATUS_CODE (the api answered: status $API_STATUS)"
+        fi
     else
         FAIL=1
     fi

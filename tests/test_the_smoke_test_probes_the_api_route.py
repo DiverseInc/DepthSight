@@ -15,14 +15,23 @@ alert file was never written.
 
 WHAT IS PINNED HERE
 -------------------
-1. The smoke test asks the API ITSELF, and reads its BODY: a 200 from the
+1. The smoke test asks the API ITSELF, and reads the body: a 200 from the
    single-page app's catch-all route cannot pass as a healthy api, because
    a proxy that does not route a path answers it with the app shell.
 2. The check can actually fail the run: it raises the smoke test's own FAIL
    counter, and the run exits non-zero on it.
-3. The check retries a BOUNDED number of times, so a caddy that is briefly
-   restarting cannot raise a false alarm about a dead api -- the same
-   lesson the certificate check beside it already learned.
+3. The status it reads is the OVERALL one -- the api's body carries a status
+   per COMPONENT as well, and a component's status must never be mistaken
+   for the overall one.
+4. The api's own severity vocabulary decides what fails and what is only
+   REPORTED: "error" (a broken api, database or queue) fails the run, while
+   "degraded" (one market-data stream went stale, the api still serving) is
+   reported in the log without hijacking the alert file -- an alert that
+   fires every five minutes for a stale stream is an alert nobody reads,
+   and the next real outage would be missed.
+5. The check retries a BOUNDED number of times, so a caddy that is briefly
+   restarting cannot raise a false alarm -- the same lesson the certificate
+   check beside it already learned.
 
 Every behavioural test below runs the REAL function out of smoke-test.sh
 (AGENTS.md: "Verify against the real function, not a reimplementation").
@@ -45,7 +54,7 @@ SMOKE_TEST = REPO_ROOT / "ops" / "scripts" / "smoke-test.sh"
 # have to be the names IN the script: a test that reimplemented the check
 # would prove that the copy works, not that the script does.
 API_STATUS_FUNCTION = "check_api_status"
-API_BODY_FUNCTION = "api_body_reports_ok"
+API_BODY_FUNCTION = "api_body_status"
 
 # What a healthy api answers with (measured verbatim against
 # GET https://depthsight.diverseinc.net/api/v1/status on 2026-12-03).
@@ -54,7 +63,6 @@ HEALTHY_BODY = (
     '{"data":{"status":"ok","version":"0.4.0","commit":null,'
     '"timestamp_utc":"2026-12-03T12:03:29.193621Z","components":['
     '{"name":"database_connection","status":"ok","detail":"SELECT 1 succeeded"},'
-    '{"name":"task_queue_connection","status":"ok","detail":"PING succeeded"},'
     '{"name":"market_data_streams","status":"ok",'
     '"detail":"6 live of 6 kline streams."}]},'
     '"error":null,"detail":null}'
@@ -68,12 +76,23 @@ APP_SHELL = (
     "<body><div id=\"app\"></div></body></html>"
 )
 
-# What the api answers when a component is broken but the api is up.
+# What the api answers when a COMPONENT is broken: the database, the task
+# queue or the market feed itself. The api's own vocabulary
+# (api/routes/diagnostics.py:159-166) makes this the overall "error".
+ERROR_BODY = (
+    '{"data":{"status":"error","version":"0.4.0","components":['
+    '{"name":"database_connection","status":"error",'
+    '"detail":"SELECT 1 failed: ConnectionRefusedError: ..."}]},'
+    '"error":null,"detail":null}'
+)
+
+# What the api answers when ONE market-data stream went stale while the api
+# itself is alive and serving 200s.
 DEGRADED_BODY = '{"data":{"status":"degraded"},"error":null,"detail":null}'
 
 # THE FALSE GREEN: the overall status is degraded, but a COMPONENT still
-# reports ok. A check that searches the whole body for "status":"ok" passes
-# this body, and the api is not healthy.
+# reports ok. A check that searches the whole body for "status":"ok" would
+# report this body as healthy.
 DEGRADED_WITH_OK_COMPONENT_BODY = (
     '{"data":{"status":"degraded","version":"0.4.0",'
     '"timestamp_utc":"2026-12-03T12:03:29.193621Z","components":['
@@ -116,6 +135,11 @@ def _run_api_check(
         "FAIL=0\n"
         "DOMAIN='https://depthsight.example.test'\n"
         'API_URL="$DOMAIN/api/v1"\n'
+        # The script's own globals: without them `set -u` would abort the
+        # snippet on the first reference to a variable the script defines
+        # outside the functions.
+        'API_STATUS_CODE=""\n'
+        'API_STATUS=""\n'
         + _extract_function(text, API_BODY_FUNCTION)
         + "\n"
         + _extract_function(text, API_STATUS_FUNCTION)
@@ -161,6 +185,7 @@ def _run_api_check(
         + 'echo "RC=$RC"\n'
         + 'echo "FAIL=$FAIL"\n'
         + 'echo "CODE=$API_STATUS_CODE"\n'
+        + 'echo "STATUS=$API_STATUS"\n'
         # The call count is read from the log at the END, not printed by the
         # stub itself: the stub's stdout IS the status code the check reads,
         # so anything it printed would end up inside that code.
@@ -269,6 +294,7 @@ class TestTheApiCheckRunsForReal:
         assert "RC=0" in result["stdout"], result["output"]
         assert "FAIL=0" in result["stdout"], result["output"]
         assert "CODE=200" in result["stdout"], result["output"]
+        assert "STATUS=ok" in result["stdout"], result["output"]
         assert "[FAIL]" not in result["output"], (
             "the check passed and still printed an error: " + result["output"]
         )
@@ -314,32 +340,58 @@ class TestTheApiCheckRunsForReal:
         )
         assert "FAIL=1" in result["stdout"], result["output"]
 
-    def test_a_degraded_api_fails(self):
-        result = _run_api_check(fail_times=99, fail_code="200", fail_body=DEGRADED_BODY)
-        assert "RC=1" in result["stdout"], result["output"]
+    def test_a_broken_api_fails(self):
+        """The api's own "error": a broken database, queue or feed.
+
+        This is a HARD failure -- the site is broken -- so it has to fail
+        the run and write the alert file.
+        """
+        result = _run_api_check(fail_times=99, fail_code="200", fail_body=ERROR_BODY)
+        assert "RC=1" in result["stdout"], (
+            "an api reporting status error passed the check: " + result["output"]
+        )
         assert "FAIL=1" in result["stdout"], result["output"]
 
-    def test_a_degraded_api_with_a_healthy_component_fails(self):
-        """The false green a plain search for "status":"ok" would allow.
+    def test_a_degraded_api_is_reported_but_does_not_fail_the_run(self):
+        """One market-data stream went stale; the api is still serving.
 
-        The live body carries a status per COMPONENT as well as the overall
-        one, so a body whose overall status is degraded while a component
-        still reports ok must NOT pass: the api is not healthy.
+        The api is UP, so the alert file -- the owner's one signal that the
+        site is BROKEN -- must not be hijacked by it. The state is still
+        reported, on every run.
         """
+        result = _run_api_check(fail_times=99, fail_code="200", fail_body=DEGRADED_BODY)
+        assert "RC=0" in result["stdout"], (
+            "a degraded api failed the run; a stale stream would rewrite the "
+            "alert file every five minutes: " + result["output"]
+        )
+        assert "FAIL=0" in result["stdout"], result["output"]
+        assert "STATUS=degraded" in result["stdout"], (
+            "the degraded state was not reported: " + result["output"]
+        )
+        assert "STATUS=ok" not in result["stdout"], (
+            "a degraded api was reported as ok: " + result["output"]
+        )
+
+    def test_a_degraded_api_with_a_healthy_component_is_reported_as_degraded(self):
+        """The false green: the OVERALL status is degraded while a
+        COMPONENT still reports ok."""
         result = _run_api_check(
             fail_times=99, fail_code="200", fail_body=DEGRADED_WITH_OK_COMPONENT_BODY
         )
-        assert "RC=1" in result["stdout"], (
-            "an api whose overall status is degraded passed because a "
-            "COMPONENT still reported ok: " + result["output"]
+        assert "STATUS=degraded" in result["stdout"], (
+            "the overall status was not the one that was read: " + result["output"]
         )
-        assert "FAIL=1" in result["stdout"], result["output"]
+        assert "STATUS=ok" not in result["stdout"], (
+            "a component's status was mistaken for the overall one: "
+            + result["output"]
+        )
 
     def test_the_live_body_is_accepted(self):
         """The body production actually returns, verbatim."""
         result = _run_api_check(ok_body=HEALTHY_BODY)
         assert "RC=0" in result["stdout"], result["output"]
         assert "FAIL=0" in result["stdout"], result["output"]
+        assert "STATUS=ok" in result["stdout"], result["output"]
 
     def test_a_pretty_printed_body_is_accepted(self):
         """A pretty-printed body carries newlines; it is still a healthy api."""
@@ -349,24 +401,17 @@ class TestTheApiCheckRunsForReal:
         )
         assert "RC=0" in result["stdout"], result["output"]
         assert "FAIL=0" in result["stdout"], result["output"]
+        assert "STATUS=ok" in result["stdout"], result["output"]
 
-    def test_a_pretty_printed_degraded_body_fails(self):
+    def test_a_pretty_printed_degraded_body_is_reported_as_degraded(self):
         result = _run_api_check(
             fail_times=99,
             fail_code="200",
             fail_body='{\n  "data": {\n    "status": "degraded",\n'
                       '    "components": [{"name": "x", "status": "ok"}]\n  }\n}',
         )
-        assert "RC=1" in result["stdout"], result["output"]
-        assert "FAIL=1" in result["stdout"], result["output"]
-
-    def test_a_body_with_spaces_around_the_colon_is_still_ok(self):
-        """A pretty-printed body carries spaces; it is still a healthy api."""
-        result = _run_api_check(
-            ok_body='{"data": {"status": "ok", "version": "0.4.0"}}'
-        )
-        assert "RC=0" in result["stdout"], result["output"]
-        assert "FAIL=0" in result["stdout"], result["output"]
+        assert "STATUS=degraded" in result["stdout"], result["output"]
+        assert "STATUS=ok" not in result["stdout"], result["output"]
 
     def test_the_check_retries_a_bounded_number_of_times(self):
         """A caddy that is briefly restarting must not raise a false alarm,

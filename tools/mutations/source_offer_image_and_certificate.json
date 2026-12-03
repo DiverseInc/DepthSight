@@ -157,8 +157,14 @@
     {
       "label": "M12: the api check never fails, so a dead api is reported as a healthy service -- the defect the 2026-12-02 outage hid for 10 h 11 min comes back",
       "file": "ops/scripts/smoke-test.sh",
-      "needle": "        if [ \"$API_STATUS_CODE\" = \"200\" ] && api_body_reports_ok \"$body\"; then",
+      "needle": "        if [ -n \"$status\" ] && [ \"$status\" != \"error\" ]; then",
       "replace": "        if true; then"
+    },
+    {
+      "label": "M13: the api check ignores the api's own \"error\" status, so a broken database, task queue or market feed is reported as a healthy api",
+      "file": "ops/scripts/smoke-test.sh",
+      "needle": "[ \"$status\" != \"error\" ]",
+      "replace": "[ \"$status\" != \"impossible\" ]"
     }
   ]
 }
