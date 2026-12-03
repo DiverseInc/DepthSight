@@ -121,7 +121,7 @@ check_api_status() {
         fi
     done
 
-    echo "  [FAIL] GET $API_URL/status -> $API_STATUS_CODE (the api did not answer 200 with status ok)"
+    echo "  [FAIL] GET $API_URL/status -> $API_STATUS_CODE (the api did not return 200 with status ok)"
     FAIL=1
     return 1
 }
