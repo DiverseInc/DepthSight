@@ -135,7 +135,8 @@ api_body_reports_ok() {
 
 check_api_status() {
     local attempt body
-    for attempt in 1 2 3; do
+    attempt=1
+    while [ "$attempt" -le 3 ]; do
         body=$(mktemp)
         API_STATUS_CODE=$(curl -sk -o "$body" -w "%{http_code}" --max-time 10 "$API_URL/status" 2>/dev/null) || API_STATUS_CODE="000"
         if [ "$API_STATUS_CODE" = "200" ] && api_body_reports_ok "$body"; then
@@ -146,6 +147,7 @@ check_api_status() {
         if [ "$attempt" -lt 3 ]; then
             sleep 5
         fi
+        attempt=$((attempt + 1))
     done
 
     echo "  [FAIL] GET $API_URL/status -> $API_STATUS_CODE (the api did not return 200 with status ok)"

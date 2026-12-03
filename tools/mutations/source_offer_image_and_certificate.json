@@ -85,7 +85,7 @@
     "NEVER run concurrently with a test run or a reviewer -- both will read a",
     "file that is mid-mutation and report on code that does not exist."
   ],
-  "pytest_target": "tests/test_dockerignore_covers_gitignore.py tests/test_the_offer_is_served_over_a_verified_certificate.py",
+  "pytest_target": "tests/test_dockerignore_covers_gitignore.py tests/test_the_offer_is_served_over_a_verified_certificate.py tests/test_the_smoke_test_probes_the_api_route.py",
   "timeout_s": 1800,
   "mutations": [
     {
@@ -147,6 +147,18 @@
       "file": "ops/scripts/smoke-test.sh",
       "needle": "    if [ \"$status\" -eq 60 ]; then",
       "replace": "    if true; then"
+    },
+    {
+      "label": "M11: the api check's retry is not bounded at three attempts, so a caddy that is briefly restarting makes the smoke test ask thirty times",
+      "file": "ops/scripts/smoke-test.sh",
+      "needle": "    while [ \"$attempt\" -le 3 ]; do",
+      "replace": "    while [ \"$attempt\" -le 30 ]; do"
+    },
+    {
+      "label": "M12: the api check never fails, so a dead api is reported as a healthy service -- the defect the 2026-12-02 outage hid for 10 h 11 min comes back",
+      "file": "ops/scripts/smoke-test.sh",
+      "needle": "        if [ \"$API_STATUS_CODE\" = \"200\" ] && api_body_reports_ok \"$body\"; then",
+      "replace": "        if true; then"
     }
   ]
 }
