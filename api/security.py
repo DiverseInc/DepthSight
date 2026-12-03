@@ -134,9 +134,11 @@ def _to_urlsafe_base64(key: str) -> str:
     cryptography 51.0.0 validates the key against a STRICT url-safe base64
     alphabet, so a key stored as STANDARD base64 (which can contain '+' or
     '/') raised at import time and crash-looped every API process. The two
-    alphabets differ only in the symbols of the last two sextets, so the
-    translation below yields the IDENTICAL 32 raw bytes: the key material is
-    unchanged and everything encrypted before the change still decrypts.
+    alphabets encode the SAME bit stream and differ only in the symbols used
+    for the sextet values 62 and 63 ('+' vs '-', '/' vs '_'), so the
+    translation below is a pure relabelling that yields the IDENTICAL 32 raw
+    bytes: the key material is unchanged and everything encrypted before the
+    change still decrypts.
     """
     return key.replace("+", "-").replace("/", "_")
 
