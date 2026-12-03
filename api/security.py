@@ -126,9 +126,28 @@ if not _encryption_keys:
         "API_ENCRYPTION_KEY is empty or invalid. Provide at least one valid Fernet key."
     )
 
+
+def _to_urlsafe_base64(key: str) -> str:
+    """
+    Accepts a Fernet key in either base64 alphabet.
+
+    cryptography 51.0.0 validates the key against a STRICT url-safe base64
+    alphabet, so a key stored as STANDARD base64 (which can contain '+' or
+    '/') raised at import time and crash-looped every API process. The two
+    alphabets encode the SAME bit stream and differ only in the symbols used
+    for the sextet values 62 and 63 ('+' vs '-', '/' vs '_'), so the
+    translation below is a pure relabelling that yields the IDENTICAL 32 raw
+    bytes: the key material is unchanged and everything encrypted before the
+    change still decrypts.
+    """
+    return key.replace("+", "-").replace("/", "_")
+
+
 # Create a Fernet instance using MultiFernet for automatic fallback decryption
 # The first key in the list will be used for encryption (fernet_instances[0])
-_fernet_instances = [Fernet(key.encode()) for key in _encryption_keys]
+_fernet_instances = [
+    Fernet(_to_urlsafe_base64(key).encode()) for key in _encryption_keys
+]
 fernet = MultiFernet(_fernet_instances)
 
 _security_logger = logging.getLogger(__name__)
