@@ -76,6 +76,108 @@ check_offer_certificate() {
     return 1
 }
 
+# ---------------------------------------------------------------------------
+# The api's own liveness route.
+#
+# MEASURED DEFECT (2026-12-03): this check used to curl the SITE ROOT and
+# called the result "API health". During the 10 h 11 min outage of
+# 2026-12-02 -> 2026-12-03 the root answered 200 for the WHOLE outage (it
+# serves the React shell) while every /api/v1/* route answered 502, so the
+# check that existed to notice a dead api reported a healthy service and the
+# alert file was never written. It asks the api itself now.
+#
+# It reads the BODY as well as the status code, because a 200 alone cannot
+# tell "the api answered" from "the single-page app answered": a path the
+# proxy does not route falls through to the app's catch-all, which also
+# answers 200 with the app shell.
+#
+# It retries a BOUNDED three times, exactly like the certificate check
+# above: this script runs every five minutes, and a caddy that is briefly
+# restarting must not raise a false alarm about a dead api.
+# ---------------------------------------------------------------------------
+API_STATUS_CODE=""
+API_STATUS=""
+
+# The api's OWN severity vocabulary (api/routes/diagnostics.py:159-166):
+#
+#   ok / idle   -> everything is fine (idle = nothing is subscribed)
+#   degraded    -> a component is degraded: ONE market-data stream went
+#                  stale, while the api itself is alive and serving 200s
+#   error       -> a component is BROKEN: the database, the task queue or
+#                  the market feed itself
+#
+# The check FAILS on "error" and on an api that does not answer at all, and
+# REPORTS "degraded" in the log without failing the run. That split is
+# deliberate: the alert file is the owner's one signal that the site is
+# BROKEN, and a feed that went stale for a minute must not turn it into
+# noise that fires every five minutes -- an alert that always fires is an
+# alert nobody reads, and the next real outage would be missed. The
+# degraded state is still reported on every run, and /api/v1/status
+# publishes it.
+#
+# The status is read from the OVERALL status -- the first level of the
+# "data" object -- and not any "status" anywhere in the body. A plain
+# search for "status":"ok" is wrong: the live body carries a status per
+# COMPONENT as well
+#
+#   {"data":{"status":"ok",...,"components":[
+#      {"name":"database_connection","status":"ok",...},...]}}
+#
+# so a body whose overall status is "degraded" while a component still
+# says "ok" would pass a plain search.
+#
+# The body is read with POSIX tools only, because the ops sidecar runs
+# alpine:3.19 with busybox: busybox sed/grep do NOT support [[:space:]]
+# (MEASURED on busybox 1.36.1: "sed: bad regex '...[[:space:]]...': Unknown
+# character class name"), and a parse that only works under GNU tools would
+# report a HEALTHY api as dead -- every five minutes, forever. So the
+# whitespace is removed with tr instead, which makes a compact body and a
+# pretty-printed one read exactly the same way.
+#
+# Prints the overall status the api reported, or nothing when the body
+# carries no status at all.
+api_body_status() {
+    local flat
+    flat=$(tr -d ' \t\r\n' < "$1")
+    # Only the FIRST level of the "data" object is read: the bracket
+    # expression stops at the first "{" or "}", and the components live
+    # inside the next object, so a component's status can never be
+    # mistaken for the overall one.
+    printf '%s' "$flat" \
+        | grep -o '"data":{[^{}]*' \
+        | head -1 \
+        | grep -o '"status":"[^"]*"' \
+        | head -1 \
+        | sed 's/"status":"//; s/"$//'
+}
+
+check_api_status() {
+    local attempt body status
+    attempt=1
+    while [ "$attempt" -le 3 ]; do
+        body=$(mktemp)
+        API_STATUS_CODE=$(curl -sk -o "$body" -w "%{http_code}" --max-time 10 "$API_URL/status" 2>/dev/null) || API_STATUS_CODE="000"
+        status=""
+        if [ "$API_STATUS_CODE" = "200" ]; then
+            status=$(api_body_status "$body")
+        fi
+        if [ -n "$status" ] && [ "$status" != "error" ]; then
+            rm -f "$body"
+            API_STATUS="$status"
+            return 0
+        fi
+        rm -f "$body"
+        if [ "$attempt" -lt 3 ]; then
+            sleep 5
+        fi
+        attempt=$((attempt + 1))
+    done
+
+    echo "  [FAIL] GET $API_URL/status -> $API_STATUS_CODE (the api did not return 200 with a usable status)"
+    FAIL=1
+    return 1
+}
+
 {
     echo "=== smoke test @ $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
 
@@ -88,16 +190,31 @@ check_offer_certificate() {
         FAIL=1
     fi
 
-    # 2. API health endpoint (whatever the api exposes for /health)
-    HTTP_CODE=$(curl -sk -o /dev/null -w "%{http_code}" --max-time 10 "$DOMAIN" 2>/dev/null || echo "000")
-    if [ "$HTTP_CODE" = "200" ] || [ "$HTTP_CODE" = "301" ] || [ "$HTTP_CODE" = "302" ]; then
-        echo "  [ok] GET $DOMAIN -> $HTTP_CODE"
+    # 2. The api's own health route. THIS is the check that has to notice a
+    #    dead api: during the 2026-12-02 -> 2026-12-03 outage it answered
+    #    502 while the site root answered 200 for the whole outage.
+    if check_api_status; then
+        if [ "$API_STATUS" = "degraded" ]; then
+            echo "  [ok] GET $API_URL/status -> $API_STATUS_CODE (the api is up, but it reports status degraded: a component is degraded, the api itself is serving)"
+        else
+            echo "  [ok] GET $API_URL/status -> $API_STATUS_CODE (the api answered: status $API_STATUS)"
+        fi
     else
-        echo "  [FAIL] GET $DOMAIN -> $HTTP_CODE"
         FAIL=1
     fi
 
-    # 3. WebSocket upgrade response (404/426/400/101 = expected for plain curl,
+    # 3. The site root -- a FRONTEND check, and labelled as one, so that
+    #    nobody reads it as the api's health: it answers 200 whenever the
+    #    React shell is served, dead api or not.
+    HTTP_CODE=$(curl -sk -o /dev/null -w "%{http_code}" --max-time 10 "$DOMAIN" 2>/dev/null || echo "000")
+    if [ "$HTTP_CODE" = "200" ] || [ "$HTTP_CODE" = "301" ] || [ "$HTTP_CODE" = "302" ]; then
+        echo "  [ok] GET $DOMAIN -> $HTTP_CODE (frontend root served)"
+    else
+        echo "  [FAIL] GET $DOMAIN -> $HTTP_CODE (frontend root)"
+        FAIL=1
+    fi
+
+    # 4. WebSocket upgrade response (404/426/400/101 = expected for plain curl,
     #    because ws servers reject plain HTTP with one of these. Only fail on
     #    connection errors (000) or 5xx server errors.)
     WS_CODE=$(curl -sk -o /dev/null -w "%{http_code}" --max-time 5 "$DOMAIN/ws" 2>/dev/null || echo "000")
@@ -119,7 +236,7 @@ check_offer_certificate() {
             ;;
     esac
 
-    # 4. .env sanity (if mounted)
+    # 5. .env sanity (if mounted)
     if [ -f "$ENV_FILE" ]; then
         if grep -q '[{}]' "$ENV_FILE"; then
             echo "  [FAIL] .env contains { or } characters - elestio .env bug regressed!"
@@ -129,7 +246,7 @@ check_offer_certificate() {
         fi
     fi
 
-    # 5. The AGPL-3.0 section 13 source offer must be reachable AND served
+    # 6. The AGPL-3.0 section 13 source offer must be reachable AND served
     #    over a certificate that verifies.
     #
     #    A 200 on /source is NOT enough: when the Caddy route is missing the
@@ -163,7 +280,7 @@ check_offer_certificate() {
         fi
     fi
 
-    # 6. The AGPL offer PROMISES a downloadable archive of the exact tree of
+    # 7. The AGPL offer PROMISES a downloadable archive of the exact tree of
     #    the running build, and until now nothing ever FETCHED it: a 404
     #    archive or an empty archive passed every check, because only the
     #    PAGE was checked.

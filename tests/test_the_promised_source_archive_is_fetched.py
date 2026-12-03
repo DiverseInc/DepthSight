@@ -77,6 +77,7 @@ case "$url" in
   *"/archive/"*) code="$STUB_ARCHIVE_CODE"; body="$STUB_ARCHIVE_BODY";;
   *"/source"*) code=200; body="<html>DiverseInc/DepthSight</html>";;
   *"/ws"*) code=101; body="";;
+  *"/api/v1/status"*) code=200; body='{"data":{"status":"ok"}}';;
 esac
 if [ -n "$out" ] && [ "$out" != "/dev/null" ]; then printf '%s' "$body" > "$out"; fi
 if [ -z "$out" ]; then printf '%s' "$body"; fi
