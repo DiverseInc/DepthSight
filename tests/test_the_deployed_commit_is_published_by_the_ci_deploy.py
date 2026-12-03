@@ -353,18 +353,29 @@ class TestTheComposeFileCarriesTheStamp:
 
     @pytest.mark.parametrize("service", STAMPED_SERVICES)
     def test_the_value_is_resolved_at_deploy_time(self, service: str):
-        """A hardcoded sha would be a stamp of a commit nobody deployed."""
-        for entry in _environment_entries(service):
-            if "DEPLOYED_COMMIT" not in entry:
-                continue
-            assert "${" in entry, (
-                f"the {service} service carries a LITERAL commit: {entry!r}. "
-                "The value has to be resolved by compose at deploy time."
-            )
-            assert not re.search(r"[0-9a-f]{40}", entry), (
-                f"the {service} service carries a hardcoded commit sha: "
-                f"{entry!r}"
-            )
+        """A hardcoded sha would be a stamp of a commit nobody deployed.
+
+        MEASURED by the mutation proof on 2026-12-03: the first version of
+        this test looped over the entries, so DELETING the entry made the
+        loop run zero times and the test pass VACUOUSLY. So the entry is
+        asserted to be there first, and exactly one: the loop cannot be
+        empty.
+        """
+        stamped = [
+            e for e in _environment_entries(service) if "DEPLOYED_COMMIT" in e
+        ]
+        assert len(stamped) == 1, (
+            f"the {service} service must carry exactly one DEPLOYED_COMMIT "
+            f"entry in its environment: list; it carries {stamped}"
+        )
+        entry = stamped[0]
+        assert "${" in entry, (
+            f"the {service} service carries a LITERAL commit: {entry!r}. "
+            "The value has to be resolved by compose at deploy time."
+        )
+        assert not re.search(r"[0-9a-f]{40}", entry), (
+            f"the {service} service carries a hardcoded commit sha: {entry!r}"
+        )
 
     def test_the_api_keeps_reading_the_environment_file(self):
         """The manual path still works: the stamp script writes `.env`, and
@@ -379,13 +390,18 @@ class TestTheComposeFileCarriesTheStamp:
         """With nothing set, the value is EMPTY -- and an empty value is
         published as NO commit, which is the truth rather than a lie."""
         for service in STAMPED_SERVICES:
-            for entry in _environment_entries(service):
-                if "DEPLOYED_COMMIT" in entry:
-                    assert ":-" in entry or "?" in entry, (
-                        f"the {service} service's DEPLOYED_COMMIT entry is not "
-                        f"optional: {entry!r}. An unset variable must resolve "
-                        "to an empty value, not to a broken deploy."
-                    )
+            stamped = [
+                e for e in _environment_entries(service) if "DEPLOYED_COMMIT" in e
+            ]
+            assert len(stamped) == 1, (
+                f"the {service} service must carry exactly one "
+                f"DEPLOYED_COMMIT entry; it carries {stamped}"
+            )
+            assert ":-" in stamped[0] or "?" in stamped[0], (
+                f"the {service} service's DEPLOYED_COMMIT entry is not "
+                f"optional: {stamped[0]!r}. An unset variable must resolve "
+                "to an empty value, not to a broken deploy."
+            )
 
 
 # --------------------------------------------------------------------------
@@ -478,11 +494,22 @@ class TestThePublishScript:
         )
 
     def test_it_asks_the_one_stamp_script(self):
+        """MEASURED by the mutation proof on 2026-12-03: the first version
+        of this test looked for the stamp script's path anywhere in the
+        file -- and a COMMENT mentions that path, so replacing the CALL
+        with a second implementation of the stamp left it green. So the
+        assertion is on an EXECUTABLE line, not on the text of the file."""
         source = (REPO_ROOT / PUBLISH_SCRIPT).read_text(encoding="utf-8")
-        assert STAMP_SCRIPT in source, (
+        executable = [
+            line
+            for line in source.splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+        callers = [line for line in executable if STAMP_SCRIPT in line]
+        assert callers, (
             "the publish script must ask " + STAMP_SCRIPT + " for the commit"
         )
-        assert "--print" in source, (
+        assert any("--print" in line for line in callers), (
             "the publish script must ask for the commit WITHOUT writing it "
             "into .env"
         )
