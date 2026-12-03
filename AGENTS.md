@@ -182,6 +182,38 @@ docker compose exec -T api printenv DEPLOYED_COMMIT || echo "STAMP NOT READABLE 
 - Health check: `docker compose ps` (all ages should match, no crash loop), then
   the service log. Strategies rehydrate automatically within ~30s.
 
+### The AUTOMATIC deploy (the Elestio CI/CD pipeline)
+
+The pipeline's own build does **not** run the stamp script, so a pipeline
+deploy has to publish the commit itself. The pipeline runs this as its
+**post-deploy hook**:
+
+```bash
+cd /opt/app/depthsight && bash ops/scripts/publish_deployed_commit.sh; exit 0
+```
+
+- **The hook must never fail the deploy.** That is what the `; exit 0` is
+  for: a stamp that cannot be published is a metadata problem, and the site
+  must not go down for it. The refusal stays visible in the build log.
+- **The hook never writes `.env`.** MEASURED on this host: Elestio OWNS
+  `.env`, and when a lifecycle hook changes that file, Elestio takes its
+  "Creating .env file" path and dies on its own `chmod -i` (GNU chmod:
+  "unexpected argument '-i' found") — the build failed in 6–7 seconds, three
+  times in a row. The commit is handed to the api through the compose
+  environment instead (`docker-compose.yml`: `DEPLOYED_COMMIT=${DEPLOYED_COMMIT:-}`),
+  and the script reads the value back out of the RUNNING container before it
+  reports success.
+- **The commit is computed, never stored.** The script asks the one stamp
+  implementation for the commit (`--print`, which runs every refusal and
+  writes nothing), exports it, re-creates ONLY the `api` and `ops`
+  containers, and reads the value back out of the running api. If the hook
+  does not run at all, the api publishes NO commit — the truth — instead of a
+  stale one that would name an archive the service is not running.
+- **The api is re-created a second time on purpose.** The pipeline's own
+  deploy re-creates every container, and the value is only known after it.
+  Re-creating two containers with the value in their environment is what
+  makes the running service able to publish it.
+
 ## Testing instructions
 
 - Unit tests: `python -m pytest tests/` (CI runs exactly this on push/PR to
