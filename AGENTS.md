@@ -86,7 +86,7 @@ git config --global url."https://github.com/".insteadOf "git@github.com:"
 git remote set-url origin https://github.com/DiverseInc/DepthSight.git
 git pull origin main
 git log -1 --oneline          # MUST show the expected commit, else the pull no-opped
-bash ops/scripts/record_deployed_commit.sh   # stamps the commit; REFUSES a dirty checkout
+export DEPLOYED_COMMIT=$(bash ops/scripts/record_deployed_commit.sh --print)   # validates the commit; REFUSES a dirty checkout; writes NOTHING
 docker compose build --no-cache mcp-memory api websocket bot market_data celery_worker frontend pwa ops
 docker compose up -d --no-deps mcp-memory api websocket bot market_data celery_worker frontend pwa ops
 docker compose up -d --no-deps --force-recreate api   # the stamp lives in the api's environment
@@ -122,14 +122,26 @@ docker compose exec -T api printenv DEPLOYED_COMMIT || echo "STAMP NOT READABLE 
   checks and the origin `deploy.sh` clones are two different deployments, not
   one.**
 
-- **`bash ops/scripts/record_deployed_commit.sh` is not optional.** It writes
-  `DEPLOYED_COMMIT=<sha>` into `.env`, which `docker-compose.yml` hands to the
-  `api` service as `env_file`; the running service publishes it as the
-  `commit` field of `GET /api/v1/status`, and the AGPL-3.0 section 13 offer at
-  `/source` points a reader at the archive of exactly that commit. **Run it
-  AFTER the pull and BEFORE the build**: the value travels with the container,
-  so a failed build leaves the old container reporting the old commit, which
-  is the truth.
+- **`bash ops/scripts/record_deployed_commit.sh --print` is not optional.** It
+  validates the commit and REFUSES a dirty checkout, and it WRITES NOTHING:
+  the validated commit is exported into the shell, and Compose hands it to
+  the `api` service through its `environment:` list. The running service
+  publishes it as the `commit` field of `GET /api/v1/status`, and the
+  AGPL-3.0 section 13 offer at `/source` points a reader at the archive of
+  exactly that commit. **Run it AFTER the pull and BEFORE the build**: the
+  value travels with the container, so a failed build leaves the old
+  container reporting the old commit, which is the truth.
+- **The stamp is NEVER stored in `.env` on this host, and that is load
+  bearing.** MEASURED with `docker compose config`: Compose resolves
+  `${DEPLOYED_COMMIT}` from the shell environment FIRST and from the project
+  `.env` file SECOND. So a stamp left in `.env` would be picked up by a LATER
+  deploy that does not set the variable -- and the api would then publish a
+  commit it is NOT running, which is the one promise the offer must not
+  break. The manual path therefore exports the commit instead of writing it
+  into `.env`, and the automatic path (the pipeline hook) never touches
+  `.env` either. (`update.sh`, the one-click installer's updater, DOES
+  write `.env` -- and that is safe there, because it stamps and deploys in
+  the same run, and refuses to deploy at all when the stamp fails.)
 - **The `api` service is ALWAYS recreated, even when nothing in it changed.**
   `env_file` is read when the container is CREATED, so a container that is left
   running keeps the environment it was created with. On a bot-only deploy the
@@ -208,7 +220,11 @@ cd /opt/app/depthsight && bash ops/scripts/publish_deployed_commit.sh; exit 0
   writes nothing), exports it, re-creates ONLY the `api` and `ops`
   containers, and reads the value back out of the running api. If the hook
   does not run at all, the api publishes NO commit — the truth — instead of a
-  stale one that would name an archive the service is not running.
+  stale one that would name an archive the service is not running. **That
+  holds only because nothing on this host leaves a stamp in `.env`** (see the
+  bullet above): Compose falls back to the project `.env` when the variable
+  is not in the shell, so a stamp left there would be published by a later
+  deploy that never set it.
 - **The api is re-created a second time on purpose.** The pipeline's own
   deploy re-creates every container, and the value is only known after it.
   Re-creating two containers with the value in their environment is what

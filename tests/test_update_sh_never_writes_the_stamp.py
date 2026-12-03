@@ -79,6 +79,16 @@ def _executable_lines(path: Path):
 REDIRECT_RE = re.compile(r"(?<![\d&])>{1,2}(?!&)\s*[^|\n]*")
 ENV_TARGET_RE = re.compile(r"\.env\b|ENV_FILE", re.IGNORECASE)
 
+# Every git verb whose OUTPUT CAN BE A COMMIT. `git rev-parse` is the obvious
+# one, but the panel MEASURED on 2026-12-03 that a second implementation
+# written as `git log -1 --format=%H` slips past a rule that only names
+# `git rev-parse HEAD` -- so the rule names the verbs, not the spelling.
+# `git rev-list`, `git describe`, `git show`, `git name-rev` and
+# `git cat-file` can all name a commit too.
+COMMIT_PRODUCING_GIT = re.compile(
+    r"\bgit\s+(rev-parse|rev-list|log|describe|show|name-rev|cat-file)\b"
+)
+
 
 class TestOnlyTheStampScriptWritesTheStamp:
     def test_update_sh_never_redirects_output_into_the_environment_file(self):
@@ -151,12 +161,19 @@ class TestOnlyTheStampScriptWritesTheStamp:
         that took the commit itself would be a second implementation of the
         stamp, and it would drift from the one that refuses to stamp a dirty
         checkout or a commit the public repository does not carry.
+
+        MEASURED 2026-12-03 by the reviewer panel: the first version of this
+        rule matched ONE spelling (`git rev-parse HEAD`), so a second
+        implementation written as `git log -1 --format=%H` passed the
+        rewritten rules while the old literal rule caught it. The rule now
+        names every git verb that can PRODUCE a commit, so the net is
+        strictly WIDER than the rule it replaced.
         """
         offenders = []
         for path in _shell_scripts():
             rel = path.relative_to(REPO_ROOT).as_posix()
             for line in _executable_lines(path):
-                if "git rev-parse HEAD" in line:
+                if re.search(COMMIT_PRODUCING_GIT, line):
                     offenders.append((rel, line))
         offenders = [o for o in offenders if o[0] != STAMP_SCRIPT]
         assert not offenders, (

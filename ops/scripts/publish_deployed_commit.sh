@@ -47,6 +47,26 @@
 # -- the truth -- instead of a stale one that would name an archive the
 # service is not running.
 #
+# THAT CLAIM HAS ONE DEPENDENCY, and it is stated here so nobody has to
+# guess: Compose resolves `${DEPLOYED_COMMIT}` from the shell environment
+# FIRST and from the project `.env` file SECOND (MEASURED 2026-12-03 with
+# `docker compose config`: with the value only in `.env` the container gets
+# the `.env` value). So a stamp LEFT IN `.env` would be picked up by a later
+# deploy that does not set the variable -- and the api would publish a
+# commit it is NOT running.
+#
+# So nothing on the deploy host may leave a stamp in `.env`:
+#   * the MANUAL deploy path (AGENTS.md) EXPORTS the validated commit
+#     (`export DEPLOYED_COMMIT=$(bash ops/scripts/record_deployed_commit.sh
+#     --print)`) instead of writing it into `.env`;
+#   * this script never writes `.env` either -- MEASURED: Elestio OWNS that
+#     file, and a lifecycle hook that changes it kills the build in 6-7
+#     seconds (its own `chmod -i`);
+#   * `update.sh` (the one-click installer's updater, a DIFFERENT
+#     deployment) DOES write `.env`, and that is safe there: it stamps and
+#     deploys in the same run, and refuses to deploy at all when the stamp
+#     fails.
+#
 # WHAT IT TOUCHES
 # ---------------
 # It re-creates ONLY the api service and the ops sidecar, and nothing else:

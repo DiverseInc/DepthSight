@@ -65,6 +65,17 @@ the value is NEVER stored in a file that survives the deploy: it is exported
 into the container's environment, and it is only ever published when the hook
 actually ran. If the hook is missing, the api publishes NO commit -- exactly
 as it does today -- instead of a stale one.
+
+AND THE DEPENDENCY THAT TRUTH HAS, stated here so it is not lost:
+Compose resolves `${DEPLOYED_COMMIT}` from the shell environment FIRST and
+from the project `.env` file SECOND (MEASURED with `docker compose config`).
+A stamp LEFT IN `.env` would therefore be picked up by a later deploy that
+never set the variable, and the api would publish a commit it is not running.
+So nothing on the deploy host may leave a stamp in `.env`: the manual path
+(AGENTS.md) EXPORTS the validated commit instead of writing it there, and
+the hook never touches the file. `tests/test_update_sh_never_writes_the_stamp.py`
+pins the same thing from the other side, and the test below pins that the
+manual path asks for `--print`.
 """
 
 import base64
@@ -145,7 +156,13 @@ def _hook_commands() -> list:
     ]
 
 
-def _drive_publish(setup: str = "", readback=None):
+def _drive_publish(
+    setup: str = "",
+    readback=None,
+    project: str = "",
+    fail_first: int = 0,
+    tip_ahead: bool = False,
+):
     """Run the REAL publish script in a throwaway git repository with a fake
     `docker` on PATH, and report what happened.
 
@@ -194,32 +211,75 @@ def _drive_publish(setup: str = "", readback=None):
         # The fake docker: it records every call, and it answers the
         # read-back exactly the way the real container would -- with the
         # value the environment carries.
+        #
+        # FAKE_PROJECT   what `docker inspect` reports as the compose
+        #                project of the running containers (empty = none).
+        # FAKE_FAIL_FIRST  how many read-backs answer with the WRONG value
+        #                before the right one arrives (a container that is
+        #                still starting).
         'cat > "$BIN/docker" <<\'FAKE\'\n'
         "#!/bin/sh\n"
         'printf "docker %s\\n" "$*" >> "$DOCKER_LOG"\n'
-        'if [ "$1" = "compose" ] && [ "$2" = "exec" ]; then\n'
-        '  if [ -n "${FAKE_READBACK:-}" ]; then\n'
-        '    printf "%s\\n" "$FAKE_READBACK"\n'
-        "  else\n"
-        '    printf "%s\\n" "${DEPLOYED_COMMIT:-}"\n'
-        "  fi\n"
+        'if [ "$1" = "inspect" ]; then\n'
+        '  printf "%s\\n" "${FAKE_PROJECT:-}"\n'
         "  exit 0\n"
+        "fi\n"
+        'if [ "$1" = "compose" ]; then\n'
+        '  case " $* " in\n'
+        '    *" exec "*)\n'
+        '      if [ -n "${FAKE_READBACK:-}" ]; then\n'
+        '        printf "%s\\n" "$FAKE_READBACK"\n'
+        '        exit 0\n'
+        "      fi\n"
+        '      n=$(cat "$DOCKER_COUNT" 2>/dev/null || echo 0)\n'
+        '      n=$((n + 1))\n'
+        '      printf "%s" "$n" > "$DOCKER_COUNT"\n'
+        '      if [ -n "${FAKE_FAIL_FIRST:-}" ] && [ "$n" -le "$FAKE_FAIL_FIRST" ]; then\n'
+        '        printf "%s\\n" "0000000000000000000000000000000000000000"\n'
+        "      else\n"
+        '        printf "%s\\n" "${DEPLOYED_COMMIT:-}"\n'
+        "      fi\n"
+        "      exit 0\n"
+        "      ;;\n"
+        "  esac\n"
         "fi\n"
         "exit 0\n"
         "FAKE\n"
         'chmod +x "$BIN/docker"\n'
         'export PATH="$BIN:$PATH"\n'
         'export DOCKER_LOG="$WORK/docker.log"\n'
+        'export DOCKER_COUNT="$WORK/docker.count"\n'
         "SHA=$(git rev-parse HEAD)\n"
     )
     if readback is not None:
         body += f'export FAKE_READBACK="{readback}"\n'
+    if project:
+        body += f'export FAKE_PROJECT="{project}"\n'
+    if fail_first:
+        body += f'export FAKE_FAIL_FIRST="{fail_first}"\n'
+    if tip_ahead:
+        # The remote's main branch moves AHEAD of the checkout: the commit
+        # under test is an ANCESTOR of the tip of main, so the stamp script
+        # accepts it -- but a script that published "the tip of main" instead
+        # would publish a DIFFERENT commit. The test can then tell the two
+        # apart.
+        body += (
+            "printf 'print(2)\\n' > app.py\n"
+            "git commit -qam second >/dev/null 2>&1\n"
+            "git push -q origin HEAD:refs/heads/main >/dev/null 2>&1\n"
+            "git fetch -q origin >/dev/null 2>&1\n"
+            "git reset -q --hard HEAD~1 >/dev/null 2>&1\n"
+            "TIP=$(git rev-parse origin/main)\n"
+            # The sha under test is the one the checkout is AT now.
+            "SHA=$(git rev-parse HEAD)\n"
+        )
     body += setup
     body += (
         "( bash ops/scripts/publish_deployed_commit.sh )\n"
         "rc=$?\n"
         "printf 'RC=%s\\n' \"$rc\"\n"
         "printf 'SHA=%s\\n' \"$SHA\"\n"
+        "printf 'TIP=%s\\n' \"${TIP:-none}\"\n"
         "printf 'ENV=%s\\n' \"$(base64 \"$WORK/.env\" | tr -d '\\n')\"\n"
         "if [ -f \"$WORK/docker.log\" ]; then\n"
         "  printf 'DOCKERLOG=%s\\n' \"$(base64 \"$WORK/docker.log\" | tr -d '\\n')\"\n"
@@ -239,7 +299,7 @@ def _drive_publish(setup: str = "", readback=None):
     fields = {}
     for line in out.splitlines():
         key, _sep, value = line.partition("=")
-        if key in ("RC", "SHA", "ENV", "DOCKERLOG"):
+        if key in ("RC", "SHA", "TIP", "ENV", "DOCKERLOG"):
             fields[key] = value
     log_b64 = fields.get("DOCKERLOG", "")
     return {
@@ -247,6 +307,7 @@ def _drive_publish(setup: str = "", readback=None):
         "stdout": out,
         "stderr": err,
         "sha": fields.get("SHA", ""),
+        "tip": fields.get("TIP", ""),
         "env": base64.b64decode(fields.get("ENV", "")) if fields.get("ENV") else b"",
         "docker_log": (
             base64.b64decode(log_b64).decode("utf-8", errors="replace")
@@ -388,7 +449,11 @@ class TestTheComposeFileCarriesTheStamp:
 
     def test_the_value_is_optional(self):
         """With nothing set, the value is EMPTY -- and an empty value is
-        published as NO commit, which is the truth rather than a lie."""
+        published as NO commit, which is the truth rather than a lie.
+
+        `${VAR?err}` is NOT good enough here: it makes Compose FAIL when the
+        variable is unset, and "unset" is the normal case (a deploy whose
+        hook did not run). So only the `:-` form is accepted."""
         for service in STAMPED_SERVICES:
             stamped = [
                 e for e in _environment_entries(service) if "DEPLOYED_COMMIT" in e
@@ -397,10 +462,15 @@ class TestTheComposeFileCarriesTheStamp:
                 f"the {service} service must carry exactly one "
                 f"DEPLOYED_COMMIT entry; it carries {stamped}"
             )
-            assert ":-" in stamped[0] or "?" in stamped[0], (
-                f"the {service} service's DEPLOYED_COMMIT entry is not "
-                f"optional: {stamped[0]!r}. An unset variable must resolve "
-                "to an empty value, not to a broken deploy."
+            assert ":-" in stamped[0], (
+                f"the {service} service's DEPLOYED_COMMIT entry must use the "
+                f"`{{VAR:-}}` form: {stamped[0]!r}. `${{VAR?err}}` would make "
+                "Compose fail when the variable is unset, and unset is the "
+                "normal case."
+            )
+            assert "?" not in stamped[0].split(":-", 1)[1], (
+                f"the {service} service's DEPLOYED_COMMIT entry uses the "
+                f"required-variable form: {stamped[0]!r}"
             )
 
 
@@ -523,22 +593,90 @@ class TestThePublishScript:
 
     def test_it_recreates_only_the_api_and_the_ops_sidecar(self):
         """Recreating everything would restart the whole stack for a
-        metadata value; recreating nothing would publish nothing."""
+        metadata value; recreating nothing would publish nothing.
+
+        MEASURED by the reviewer panel on 2026-12-03: the first version of
+        this test asserted that `api` and `ops` were PRESENT in the command
+        and never that anything else was ABSENT -- so adding `postgres` to
+        the command left the suite green, and that would take the production
+        database down on every deploy. The services are now compared as a
+        SET."""
         result = _drive_publish()
         assert result["rc"] == 0, (result["stdout"], result["stderr"])
         up = [
             line
             for line in result["docker_log"].splitlines()
-            if "compose up" in line
+            if "compose" in line and re.search(r"\bup\b", line)
         ]
         assert len(up) == 1, f"expected exactly one compose up, got {up}"
         call = up[0]
         assert "--force-recreate" in call, call
         assert "--no-deps" in call, call
-        for service in STAMPED_SERVICES:
-            assert re.search(rf"\b{service}\b", call), (
-                f"the {service} service was not re-created: {call}"
-            )
+        services = call.split("--force-recreate", 1)[1].split()
+        assert sorted(services) == sorted(STAMPED_SERVICES), (
+            f"the publish script must re-create EXACTLY {STAMPED_SERVICES} and "
+            f"nothing else; it re-creates {services}"
+        )
+
+    def test_it_uses_the_compose_project_of_the_running_containers(self):
+        """MEASURED by the reviewer panel: the compose-project detection was
+        untested, and it is the code that decides whether the script touches
+        the running containers at all -- with the wrong project name, `up`
+        fails with "name already in use" and the stamp is never published."""
+        result = _drive_publish(project="depthsight-prod")
+        assert result["rc"] == 0, (result["stdout"], result["stderr"])
+        up = [
+            line
+            for line in result["docker_log"].splitlines()
+            if "compose" in line and re.search(r"\bup\b", line)
+        ]
+        assert len(up) == 1, up
+        assert "-p depthsight-prod" in up[0], (
+            "the publish script must use the compose project the running "
+            f"containers carry; it ran {up[0]!r}"
+        )
+
+    def test_it_publishes_the_commit_it_validated_and_not_the_tip_of_main(self):
+        """The offer names the tree of the RUNNING BUILD. The remote's main
+        branch may be ahead of the checkout, and then "the tip of main" is a
+        DIFFERENT commit from the one that was built."""
+        result = _drive_publish(tip_ahead=True)
+        assert result["rc"] == 0, (result["stdout"], result["stderr"])
+        assert result["tip"] and result["tip"] != result["sha"], (
+            "the fixture must have a remote main that is ahead of the "
+            f"checkout: tip={result['tip']!r} sha={result['sha']!r}"
+        )
+        assert (
+            f"DEPLOYED_COMMIT_PUBLISHED={result['sha']}" in result["stdout"]
+        ), (
+            "the publish script must publish the commit it validated, not the "
+            f"tip of main: {result['stdout']}"
+        )
+        assert (
+            f"DEPLOYED_COMMIT_PUBLISHED={result['tip']}" not in result["stdout"]
+        ), (
+            "the publish script published the TIP of main instead of the "
+            "commit it validated"
+        )
+
+    def test_it_retries_until_the_running_container_carries_the_commit(self):
+        """A container that is still starting answers nothing. The read-back
+        is retried a BOUNDED number of times, and the publish must succeed
+        once the container answers."""
+        result = _drive_publish(fail_first=2)
+        assert result["rc"] == 0, (result["stdout"], result["stderr"])
+        reads = [
+            line
+            for line in result["docker_log"].splitlines()
+            if "printenv DEPLOYED_COMMIT" in line
+        ]
+        assert len(reads) >= 3, (
+            "the read-back must be retried while the container answers the "
+            f"wrong thing; it read {len(reads)} time(s)"
+        )
+        assert (
+            f"DEPLOYED_COMMIT_PUBLISHED={result['sha']}" in result["stdout"]
+        )
 
     def test_the_running_container_is_asked_for_the_value(self):
         """The value that matters is the one in the RUNNING container."""
@@ -591,6 +729,58 @@ class TestThePublishScript:
         ), (
             f"the publish script looks for the container {match.group(1)!r}, "
             "which is not the name docker-compose.yml gives the api service"
+        )
+
+
+class TestTheManualPathLeavesNoStampInTheEnvironmentFile:
+    """THE STALE-STAMP CLOSURE.
+
+    MEASURED 2026-12-03 by the reviewer panel: Compose resolves
+    `${DEPLOYED_COMMIT}` from the shell environment FIRST and from the
+    project `.env` file SECOND, and the MANUAL deploy path used to WRITE the
+    stamp into that `.env`. So a stamp left there would be picked up by a
+    later deploy that never sets the variable -- the CI deploy whose hook
+    did not run -- and the api would publish a commit it is NOT running.
+
+    The manual path therefore asks the one stamp script for the commit and
+    EXPORTS it (`--print`, which writes nothing), and the value travels to
+    the container through the compose environment like the automatic path's
+    value does. This test is the guard on that closure.
+    """
+
+    def _manual_block(self) -> str:
+        agents = AGENTS_MD.read_text(encoding="utf-8")
+        start = agents.index("## Deploying to Elestio")
+        fence = agents.index("```bash", start)
+        end = agents.index("```", fence + len("```bash"))
+        return agents[fence:end]
+
+    def test_the_manual_path_asks_for_the_commit_without_writing_it(self):
+        block = self._manual_block()
+        invocations = [
+            line
+            for line in block.splitlines()
+            if STAMP_SCRIPT in line and not line.strip().startswith("#")
+        ]
+        assert invocations, "the manual deploy path does not call the stamp script"
+        for line in invocations:
+            assert "--print" in line, (
+                "the manual deploy path must ask for the commit with --print "
+                f"(which writes nothing); it runs {line.strip()!r}. A stamp "
+                "left in .env would be published by a later deploy that never "
+                "set the variable -- a commit the service is not running."
+            )
+
+    def test_the_manual_path_exports_the_commit_into_the_shell(self):
+        block = self._manual_block()
+        exports = [
+            line
+            for line in block.splitlines()
+            if "export" in line and STAMP_SCRIPT in line
+        ]
+        assert exports, (
+            "the manual deploy path must EXPORT the validated commit, so "
+            "Compose hands it to the container"
         )
 
 
