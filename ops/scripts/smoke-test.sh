@@ -100,10 +100,37 @@ API_STATUS_CODE=""
 # Does the body the api returned say that the api is ok?
 #
 # The answer is read from the body, not from the status code, so the app
-# shell cannot pass as a healthy api. The whitespace is optional because a
-# pretty-printed body carries spaces around the colon.
+# shell cannot pass as a healthy api.
+#
+# It reads the OVERALL status -- the first level of the "data" object -- and
+# not any "status" anywhere in the body. A plain search for "status":"ok"
+# is wrong: the live body carries a status per COMPONENT as well
+#
+#   {"data":{"status":"ok",...,"components":[
+#      {"name":"database_connection","status":"ok",...},...]}}
+#
+# so a body whose overall status is "degraded" while a component still
+# says "ok" would pass a plain search. The api is not healthy then, and the
+# check has to say so.
+#
+# The body is read with POSIX tools only, because the ops sidecar runs
+# alpine:3.19 with busybox: busybox sed/grep do NOT support [[:space:]]
+# (MEASURED on busybox 1.36.1: "sed: bad regex ... Unknown character class
+# name"), and a parse that only works under GNU tools would report a
+# HEALTHY api as dead, every five minutes, forever. So the whitespace is
+# removed with tr instead, which makes a compact body and a pretty-printed
+# one read exactly the same way.
 api_body_reports_ok() {
-    grep -q '"status"[[:space:]]*:[[:space:]]*"ok"' "$1"
+    local flat
+    flat=$(tr -d ' \t\r\n' < "$1")
+    # Only the FIRST level of the "data" object is read: the bracket
+    # expression stops at the first "{" or "}", and the components live
+    # inside the next object, so a component's status can never be
+    # mistaken for the overall one.
+    printf '%s' "$flat" \
+        | grep -o '"data":{[^{}]*' \
+        | head -1 \
+        | grep -q '"status":"ok"'
 }
 
 check_api_status() {

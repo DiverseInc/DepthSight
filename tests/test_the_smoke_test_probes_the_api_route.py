@@ -47,12 +47,16 @@ SMOKE_TEST = REPO_ROOT / "ops" / "scripts" / "smoke-test.sh"
 API_STATUS_FUNCTION = "check_api_status"
 API_BODY_FUNCTION = "api_body_reports_ok"
 
-# What a healthy api answers with (measured against
+# What a healthy api answers with (measured verbatim against
 # GET https://depthsight.diverseinc.net/api/v1/status on 2026-12-03).
+# It carries a status per COMPONENT as well as the overall one.
 HEALTHY_BODY = (
     '{"data":{"status":"ok","version":"0.4.0","commit":null,'
-    '"timestamp_utc":"2026-12-03T12:03:29.193621Z","components":'
-    '[{"name":"database_connection","status":"ok"}]},'
+    '"timestamp_utc":"2026-12-03T12:03:29.193621Z","components":['
+    '{"name":"database_connection","status":"ok","detail":"SELECT 1 succeeded"},'
+    '{"name":"task_queue_connection","status":"ok","detail":"PING succeeded"},'
+    '{"name":"market_data_streams","status":"ok",'
+    '"detail":"6 live of 6 kline streams."}]},'
     '"error":null,"detail":null}'
 )
 
@@ -66,6 +70,18 @@ APP_SHELL = (
 
 # What the api answers when a component is broken but the api is up.
 DEGRADED_BODY = '{"data":{"status":"degraded"},"error":null,"detail":null}'
+
+# THE FALSE GREEN: the overall status is degraded, but a COMPONENT still
+# reports ok. A check that searches the whole body for "status":"ok" passes
+# this body, and the api is not healthy.
+DEGRADED_WITH_OK_COMPONENT_BODY = (
+    '{"data":{"status":"degraded","version":"0.4.0",'
+    '"timestamp_utc":"2026-12-03T12:03:29.193621Z","components":['
+    '{"name":"database_connection","status":"ok","detail":"SELECT 1 succeeded"},'
+    '{"name":"market_data_streams","status":"degraded",'
+    '"detail":"1 live of 6 kline streams."}]},'
+    '"error":null,"detail":null}'
+)
 
 
 def _sh_single_quoted(value: str) -> str:
@@ -208,6 +224,41 @@ class TestTheSmokeTestAsksTheApiItself:
             "would pass as a healthy api"
         )
 
+    def test_the_body_parse_uses_posix_tools_only(self):
+        """The ops sidecar runs alpine:3.19 with busybox.
+
+        MEASURED there (busybox 1.36.1): `sed: bad regex '...[[:space:]]...':
+        Unknown character class name`. A parse that only works under GNU
+        tools would report a HEALTHY api as dead -- every five minutes, for
+        ever -- because the check could not read the body at all.
+        """
+        function = _extract_function(
+            SMOKE_TEST.read_text(encoding="utf-8"), API_BODY_FUNCTION
+        )
+        assert "[[:" not in function, (
+            "the body parse uses a POSIX character class, which busybox sed "
+            "and grep do not support:\n" + function
+        )
+        for gnu_only in (r"\d", r"\w", r"\s", r"\b"):
+            assert gnu_only not in function, (
+                f"the body parse uses the GNU-only escape {gnu_only}, which "
+                "busybox does not support:\n" + function
+            )
+
+    def test_the_body_parse_reads_the_overall_status(self):
+        """Not any "status" in the body: the OVERALL one.
+
+        The live body carries a status per component as well, so a plain
+        search would accept a body whose overall status is degraded.
+        """
+        function = _extract_function(
+            SMOKE_TEST.read_text(encoding="utf-8"), API_BODY_FUNCTION
+        )
+        assert "head -1" in function, (
+            "the body parse does not stop at the first data object, so a "
+            "component's status could be read as the overall one:\n" + function
+        )
+
 
 class TestTheApiCheckRunsForReal:
     """The check as the smoke test runs it, not as this file imagines it."""
@@ -265,6 +316,47 @@ class TestTheApiCheckRunsForReal:
 
     def test_a_degraded_api_fails(self):
         result = _run_api_check(fail_times=99, fail_code="200", fail_body=DEGRADED_BODY)
+        assert "RC=1" in result["stdout"], result["output"]
+        assert "FAIL=1" in result["stdout"], result["output"]
+
+    def test_a_degraded_api_with_a_healthy_component_fails(self):
+        """The false green a plain search for "status":"ok" would allow.
+
+        The live body carries a status per COMPONENT as well as the overall
+        one, so a body whose overall status is degraded while a component
+        still reports ok must NOT pass: the api is not healthy.
+        """
+        result = _run_api_check(
+            fail_times=99, fail_code="200", fail_body=DEGRADED_WITH_OK_COMPONENT_BODY
+        )
+        assert "RC=1" in result["stdout"], (
+            "an api whose overall status is degraded passed because a "
+            "COMPONENT still reported ok: " + result["output"]
+        )
+        assert "FAIL=1" in result["stdout"], result["output"]
+
+    def test_the_live_body_is_accepted(self):
+        """The body production actually returns, verbatim."""
+        result = _run_api_check(ok_body=HEALTHY_BODY)
+        assert "RC=0" in result["stdout"], result["output"]
+        assert "FAIL=0" in result["stdout"], result["output"]
+
+    def test_a_pretty_printed_body_is_accepted(self):
+        """A pretty-printed body carries newlines; it is still a healthy api."""
+        result = _run_api_check(
+            ok_body='{\n  "data": {\n    "status": "ok",\n'
+                   '    "version": "0.4.0"\n  },\n  "error": null\n}'
+        )
+        assert "RC=0" in result["stdout"], result["output"]
+        assert "FAIL=0" in result["stdout"], result["output"]
+
+    def test_a_pretty_printed_degraded_body_fails(self):
+        result = _run_api_check(
+            fail_times=99,
+            fail_code="200",
+            fail_body='{\n  "data": {\n    "status": "degraded",\n'
+                      '    "components": [{"name": "x", "status": "ok"}]\n  }\n}',
+        )
         assert "RC=1" in result["stdout"], result["output"]
         assert "FAIL=1" in result["stdout"], result["output"]
 
