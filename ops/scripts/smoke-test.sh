@@ -76,6 +76,56 @@ check_offer_certificate() {
     return 1
 }
 
+# ---------------------------------------------------------------------------
+# The api's own liveness route.
+#
+# MEASURED DEFECT (2026-12-03): this check used to curl the SITE ROOT and
+# called the result "API health". During the 10 h 11 min outage of
+# 2026-12-02 -> 2026-12-03 the root answered 200 for the WHOLE outage (it
+# serves the React shell) while every /api/v1/* route answered 502, so the
+# check that existed to notice a dead api reported a healthy service and the
+# alert file was never written. It asks the api itself now.
+#
+# It reads the BODY as well as the status code, because a 200 alone cannot
+# tell "the api answered" from "the single-page app answered": a path the
+# proxy does not route falls through to the app's catch-all, which also
+# answers 200 with the app shell.
+#
+# It retries a BOUNDED three times, exactly like the certificate check
+# above: this script runs every five minutes, and a caddy that is briefly
+# restarting must not raise a false alarm about a dead api.
+# ---------------------------------------------------------------------------
+API_STATUS_CODE=""
+
+# Does the body the api returned say that the api is ok?
+#
+# The answer is read from the body, not from the status code, so the app
+# shell cannot pass as a healthy api. The whitespace is optional because a
+# pretty-printed body carries spaces around the colon.
+api_body_reports_ok() {
+    grep -q '"status"[[:space:]]*:[[:space:]]*"ok"' "$1"
+}
+
+check_api_status() {
+    local attempt body
+    for attempt in 1 2 3; do
+        body=$(mktemp)
+        API_STATUS_CODE=$(curl -sk -o "$body" -w "%{http_code}" --max-time 10 "$API_URL/status" 2>/dev/null) || API_STATUS_CODE="000"
+        if [ "$API_STATUS_CODE" = "200" ] && api_body_reports_ok "$body"; then
+            rm -f "$body"
+            return 0
+        fi
+        rm -f "$body"
+        if [ "$attempt" -lt 3 ]; then
+            sleep 5
+        fi
+    done
+
+    echo "  [FAIL] GET $API_URL/status -> $API_STATUS_CODE (the api did not answer 200 with status ok)"
+    FAIL=1
+    return 1
+}
+
 {
     echo "=== smoke test @ $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
 
@@ -88,16 +138,27 @@ check_offer_certificate() {
         FAIL=1
     fi
 
-    # 2. API health endpoint (whatever the api exposes for /health)
-    HTTP_CODE=$(curl -sk -o /dev/null -w "%{http_code}" --max-time 10 "$DOMAIN" 2>/dev/null || echo "000")
-    if [ "$HTTP_CODE" = "200" ] || [ "$HTTP_CODE" = "301" ] || [ "$HTTP_CODE" = "302" ]; then
-        echo "  [ok] GET $DOMAIN -> $HTTP_CODE"
+    # 2. The api's own health route. THIS is the check that has to notice a
+    #    dead api: during the 2026-12-02 -> 2026-12-03 outage it answered
+    #    502 while the site root answered 200 for the whole outage.
+    if check_api_status; then
+        echo "  [ok] GET $API_URL/status -> $API_STATUS_CODE (the api answered: status ok)"
     else
-        echo "  [FAIL] GET $DOMAIN -> $HTTP_CODE"
         FAIL=1
     fi
 
-    # 3. WebSocket upgrade response (404/426/400/101 = expected for plain curl,
+    # 3. The site root -- a FRONTEND check, and labelled as one, so that
+    #    nobody reads it as the api's health: it answers 200 whenever the
+    #    React shell is served, dead api or not.
+    HTTP_CODE=$(curl -sk -o /dev/null -w "%{http_code}" --max-time 10 "$DOMAIN" 2>/dev/null || echo "000")
+    if [ "$HTTP_CODE" = "200" ] || [ "$HTTP_CODE" = "301" ] || [ "$HTTP_CODE" = "302" ]; then
+        echo "  [ok] GET $DOMAIN -> $HTTP_CODE (frontend root served)"
+    else
+        echo "  [FAIL] GET $DOMAIN -> $HTTP_CODE (frontend root)"
+        FAIL=1
+    fi
+
+    # 4. WebSocket upgrade response (404/426/400/101 = expected for plain curl,
     #    because ws servers reject plain HTTP with one of these. Only fail on
     #    connection errors (000) or 5xx server errors.)
     WS_CODE=$(curl -sk -o /dev/null -w "%{http_code}" --max-time 5 "$DOMAIN/ws" 2>/dev/null || echo "000")
@@ -119,7 +180,7 @@ check_offer_certificate() {
             ;;
     esac
 
-    # 4. .env sanity (if mounted)
+    # 5. .env sanity (if mounted)
     if [ -f "$ENV_FILE" ]; then
         if grep -q '[{}]' "$ENV_FILE"; then
             echo "  [FAIL] .env contains { or } characters - elestio .env bug regressed!"
@@ -129,7 +190,7 @@ check_offer_certificate() {
         fi
     fi
 
-    # 5. The AGPL-3.0 section 13 source offer must be reachable AND served
+    # 6. The AGPL-3.0 section 13 source offer must be reachable AND served
     #    over a certificate that verifies.
     #
     #    A 200 on /source is NOT enough: when the Caddy route is missing the
@@ -163,7 +224,7 @@ check_offer_certificate() {
         fi
     fi
 
-    # 6. The AGPL offer PROMISES a downloadable archive of the exact tree of
+    # 7. The AGPL offer PROMISES a downloadable archive of the exact tree of
     #    the running build, and until now nothing ever FETCHED it: a 404
     #    archive or an empty archive passed every check, because only the
     #    PAGE was checked.
