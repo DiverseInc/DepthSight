@@ -14,11 +14,19 @@ fixed here.
    load-bearing for the one thing section 13 asks for: the source of the
    version the reader is actually talking to.
 
-   The fix runs through the deploy path: the commit is recorded into `.env`
-   (which `docker-compose.yml` passes to the `api` service as `env_file`), the
-   API publishes it as the `commit` field of the unauthenticated
-   `GET /api/v1/status`, and the offer page turns that value into a download
-   URL. No human in the loop.
+   The fix runs through the deploy path: the commit is taken from the checkout
+   and EXPORTED into the shell (which `docker-compose.yml` hands to the `api`
+   service through its `environment:` list), the API publishes it as the
+   `commit` field of the unauthenticated `GET /api/v1/status`, and the offer
+   page turns that value into a download URL. No human in the loop.
+
+   MEASURED 2026-12-04: the value used to be RECORDED into `.env` instead,
+   and that was a hole -- Compose resolves an interpolated `${VAR}` from the
+   shell FIRST and from the project `.env` file SECOND, so a stamp left in
+   `.env` outlived the deploy that wrote it and a later deploy that did not
+   set the variable would publish the OLD commit. The deploy paths now ask
+   the one stamp script for `--print` (which writes nothing) and export the
+   value, so nothing is stored and nothing can go stale.
 
 2. (Ollama, panel #4) When the source offer is not being served, the script
    restarts caddy -- and then checked ONLY the offer. Nothing verified that
@@ -254,15 +262,25 @@ class TestThereIsOneImplementationAndBothPathsCallIt:
 
     def test_the_call_goes_through_bash_and_not_a_bare_path(self, script: str):
         """A bare `./` invocation cannot work: nothing in this repository is
-        mode 100755, so on the deploy host it fails with "Permission denied"."""
+        mode 100755, so on the deploy host it fails with "Permission denied".
+
+        MEASURED 2026-12-04: the invocation now sits inside an export
+        (`export PUBLISH_COMMIT=$(bash ... --print)`), because the stamp has
+        to reach the container through the compose ENVIRONMENT and a value
+        left in `.env` can be answered by a later deploy that never set it.
+        So the assertion is on the INVOCATION inside the line, not on the
+        whole line."""
         call = next(
             line
             for line in script.splitlines()
             if STAMP_SCRIPT in line and not line.strip().startswith("#")
         )
-        assert call.strip() == STAMP_INVOCATION, (
+        assert STAMP_INVOCATION in call, (
             f"the stamp must be invoked as {STAMP_INVOCATION!r}; it is "
             f"{call.strip()!r}"
+        )
+        assert not re.search(r"\./" + re.escape(STAMP_SCRIPT), call), (
+            f"the stamp must not be invoked as a bare path: {call.strip()!r}"
         )
 
     def test_the_agents_md_manual_deploy_calls_the_shared_script(self):
@@ -328,22 +346,44 @@ class TestThereIsOneImplementationAndBothPathsCallIt:
                 f"the stamp call swallows its failure with {swallow!r}"
             )
 
-    def test_the_value_reaches_the_container_through_the_env_file(
+    def test_the_value_reaches_the_container_through_the_compose_environment(
         self, script: str
     ):
-        """The value only reaches the container if it goes into .env.
+        """The value reaches the container through the compose ENVIRONMENT.
 
-        docker-compose.yml passes .env to the api service as `env_file`, so
-        the recorded value travels WITH the container -- and, because it is
-        written before the build, a failed build leaves the old container
-        reporting the old commit, which is the truth.
+        docker-compose.yml hands the api service the value through its
+        `environment:` list (`DEPLOYED_COMMIT=${PUBLISH_COMMIT:-}`), and
+        `update.sh` exports the variable that entry reads, so the value
+        travels WITH the container -- and, because it is taken before the
+        build, a failed build leaves the old container reporting the old
+        commit, which is the truth.
+
+        MEASURED 2026-12-04: the value used to travel through `.env`
+        (`env_file:`), and that was a hole -- a stamp in `.env` outlives the
+        deploy that wrote it, and Compose answers an unset variable from that
+        file, so a later deploy that did not set the variable published the
+        OLD commit. The api service still reads `.env` for everything ELSE
+        (the database password, the API keys, the domain); only the stamp
+        moved.
         """
         compose = COMPOSE_YML.read_text(encoding="utf-8")
         api_block = re.search(r"(?ms)^  api:\n(.*?)(?=^  \w)", compose)
         assert api_block, "docker-compose.yml has no api service block"
         assert "env_file: .env" in api_block.group(1), (
-            "the api service must read .env, or the recorded commit never "
-            "reaches the running service"
+            "the api service must keep reading .env, or it loses every other "
+            "setting it carries"
+        )
+        assert "DEPLOYED_COMMIT=" in api_block.group(1), (
+            "the api service must carry the commit in its environment: list, "
+            "or the exported value never reaches the running service"
+        )
+        exported = [
+            line for line in script.splitlines()
+            if "export" in line and "PUBLISH_COMMIT" in line
+        ]
+        assert exported, (
+            "update.sh must export PUBLISH_COMMIT, the variable "
+            "docker-compose.yml interpolates for the api"
         )
 
 
@@ -355,7 +395,7 @@ class TestTheManualDeployFailsFast:
 
     MEASURED DEFECT (review panel, 2026-11-11, Claude's residual, confirmed
     in the block): the sequence AGENTS.md hands the operator had no
-    stop-on-error. The stamp is written BEFORE the build, so a failed build
+    stop-on-error. The stamp is TAKEN BEFORE the build, so a failed build
     followed by a carried-on sequence would re-create the api from the OLD
     image with the NEW stamp already in its environment: the running service
     would publish a commit whose code it is not running, and the offer at
@@ -723,13 +763,15 @@ class TestTheDeployRunsOnOneCommit:
         )
 
     def test_the_api_is_recreated_after_the_stamp(self, script: str):
-        """Re-creating the container BEFORE the stamp is written gives it
+        """Re-creating the container BEFORE the stamp is taken gives it
         the previous value."""
         commands = _executable_commands(script)
-        stamp = commands.index(STAMP_INVOCATION)
+        stamp = next(
+            i for i, c in enumerate(commands) if STAMP_INVOCATION in c
+        )
         recreate = commands.index(RECREATE_API)
         assert recreate > stamp, (
-            f"the api is re-created at {recreate} but the stamp is written at "
+            f"the api is re-created at {recreate} but the stamp is taken at "
             f"{stamp}: the container would pick up the PREVIOUS value"
         )
 

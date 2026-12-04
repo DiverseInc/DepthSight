@@ -86,7 +86,7 @@ git config --global url."https://github.com/".insteadOf "git@github.com:"
 git remote set-url origin https://github.com/DiverseInc/DepthSight.git
 git pull origin main
 git log -1 --oneline          # MUST show the expected commit, else the pull no-opped
-export DEPLOYED_COMMIT=$(bash ops/scripts/record_deployed_commit.sh --print)   # validates the commit; REFUSES a dirty checkout; writes NOTHING
+export PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh --print)   # validates the commit; REFUSES a dirty checkout; writes NOTHING
 docker compose build --no-cache mcp-memory api websocket bot market_data celery_worker frontend pwa ops
 docker compose up -d --no-deps mcp-memory api websocket bot market_data celery_worker frontend pwa ops
 docker compose up -d --no-deps --force-recreate api   # the stamp lives in the api's environment
@@ -95,7 +95,7 @@ docker compose exec -T api printenv DEPLOYED_COMMIT || echo "STAMP NOT READABLE 
 ```
 
 - **The sequence FAILS FAST (`set -e`), and that is not a style choice.** The
-  stamp is written BEFORE the build, so if the build fails and the sequence
+  stamp is TAKEN BEFORE the build, so if the build fails and the sequence
   carries on anyway, `--force-recreate api` re-creates the api from the OLD
   image with the NEW stamp already in its environment: the running service
   would then publish a commit whose code it is not running, and the offer at
@@ -124,24 +124,32 @@ docker compose exec -T api printenv DEPLOYED_COMMIT || echo "STAMP NOT READABLE 
 
 - **`bash ops/scripts/record_deployed_commit.sh --print` is not optional.** It
   validates the commit and REFUSES a dirty checkout, and it WRITES NOTHING:
-  the validated commit is exported into the shell, and Compose hands it to
-  the `api` service through its `environment:` list. The running service
-  publishes it as the `commit` field of `GET /api/v1/status`, and the
+  the validated commit is exported into the shell as `PUBLISH_COMMIT`, and
+  Compose hands it to the `api` service through its `environment:` list
+  (`docker-compose.yml`: `DEPLOYED_COMMIT=${PUBLISH_COMMIT:-}`). The running
+  service publishes it as the `commit` field of `GET /api/v1/status`, and the
   AGPL-3.0 section 13 offer at `/source` points a reader at the archive of
   exactly that commit. **Run it AFTER the pull and BEFORE the build**: the
   value travels with the container, so a failed build leaves the old
   container reporting the old commit, which is the truth.
-- **The stamp is NEVER stored in `.env` on this host, and that is load
-  bearing.** MEASURED with `docker compose config`: Compose resolves
-  `${DEPLOYED_COMMIT}` from the shell environment FIRST and from the project
-  `.env` file SECOND. So a stamp left in `.env` would be picked up by a LATER
-  deploy that does not set the variable -- and the api would then publish a
-  commit it is NOT running, which is the one promise the offer must not
-  break. The manual path therefore exports the commit instead of writing it
-  into `.env`, and the automatic path (the pipeline hook) never touches
-  `.env` either. (`update.sh`, the one-click installer's updater, DOES
-  write `.env` -- and that is safe there, because it stamps and deploys in
-  the same run, and refuses to deploy at all when the stamp fails.)
+- **The api's published commit comes from the SHELL and from nowhere else,
+  and that is load bearing.** MEASURED 2026-12-04 with `docker compose
+  config`: Compose resolves an interpolated `${VAR}` from the shell
+  environment FIRST and from the project `.env` file SECOND, and
+  `environment:` beats `env_file:` for the same key. So:
+  - a stamp left in `.env` would be picked up by a later deploy that does
+    not set the variable -- the api would then publish a commit it is NOT
+    running, which is the one promise the offer must not break;
+  - the variable that is interpolated is `PUBLISH_COMMIT`, a name NO deploy
+    path writes into `.env`, so the stale-file answer cannot even be
+    produced. MEASURED: with `DEPLOYED_COMMIT=old` sitting in `.env`, the
+    api's resolved environment is `DEPLOYED_COMMIT: ""` when the entry
+    reads `${PUBLISH_COMMIT:-}`, and the stale `old` when it reads
+    `${DEPLOYED_COMMIT:-}`;
+  - and no deploy path leaves a stamp in `.env` any more: the manual path
+    exports the commit, the automatic path (the pipeline hook) never
+    touches `.env`, and `update.sh` asks the stamp script for the commit
+    (`--print`, which writes nothing) and exports it as well.
 - **The `api` service is ALWAYS recreated, even when nothing in it changed.**
   `env_file` is read when the container is CREATED, so a container that is left
   running keeps the environment it was created with. On a bot-only deploy the
@@ -212,19 +220,20 @@ cd /opt/app/depthsight && bash ops/scripts/publish_deployed_commit.sh; exit 0
   "Creating .env file" path and dies on its own `chmod -i` (GNU chmod:
   "unexpected argument '-i' found") — the build failed in 6–7 seconds, three
   times in a row. The commit is handed to the api through the compose
-  environment instead (`docker-compose.yml`: `DEPLOYED_COMMIT=${DEPLOYED_COMMIT:-}`),
+  environment instead (`docker-compose.yml`: `DEPLOYED_COMMIT=${PUBLISH_COMMIT:-}`),
   and the script reads the value back out of the RUNNING container before it
   reports success.
 - **The commit is computed, never stored.** The script asks the one stamp
   implementation for the commit (`--print`, which runs every refusal and
-  writes nothing), exports it, re-creates ONLY the `api` and `ops`
-  containers, and reads the value back out of the running api. If the hook
-  does not run at all, the api publishes NO commit — the truth — instead of a
+  writes nothing), exports it as `PUBLISH_COMMIT`, re-creates ONLY the `api`
+  and `ops` containers, and reads the value back out of the running api. If
+  the hook does not run at all, the api publishes NO commit — the truth — instead of a
   stale one that would name an archive the service is not running. **That
-  holds only because nothing on this host leaves a stamp in `.env`** (see the
-  bullet above): Compose falls back to the project `.env` when the variable
-  is not in the shell, so a stamp left there would be published by a later
-  deploy that never set it.
+  holds by construction, not by circumstance** (see the bullet above): the
+  variable the compose file interpolates is `PUBLISH_COMMIT`, a name nothing
+  writes into `.env`, and `environment:` beats `env_file:` — MEASURED
+  2026-12-04, a stale `DEPLOYED_COMMIT=old` sitting in `.env` resolves to
+  `DEPLOYED_COMMIT: ""` for the api.
 - **The api is re-created a second time on purpose.** The pipeline's own
   deploy re-creates every container, and the value is only known after it.
   Re-creating two containers with the value in their environment is what

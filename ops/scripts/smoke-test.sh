@@ -19,9 +19,14 @@ mkdir -p "$STATE_DIR"
 
 DOMAIN="${PUBLIC_BASE_URL:-https://depthsight.diverseinc.net}"
 # The live environment file. The ops container mounts it read-only at this
-# path, so it always holds the CURRENT stamp -- unlike the container's own
-# environment, which is fixed when the container is created. It is
-# overridable so the smoke test can be exercised against a fixture.
+# path, and the smoke test SANITY-CHECKS it -- that is how the Elestio .env
+# corruption regression is caught automatically. It is overridable so the
+# smoke test can be exercised against a fixture.
+#
+# It is NOT where the deployed commit comes from: the api publishes that
+# commit out of its OWN environment, and the compose `environment:` entry is
+# what puts it there. A stamp read out of this file would be a DIFFERENT
+# source than the one the api publishes, so the two could disagree.
 ENV_FILE="${DEPLOY_ENV_FILE:-/opt/depthsight/.env}"
 PG_HOST="${POSTGRES_HOST:-postgres}"
 PG_DB="${POSTGRES_DB:-depthsight_db}"
@@ -287,19 +292,27 @@ check_api_status() {
     #
     #    The commit is the STAMPED one -- the same DEPLOYED_COMMIT the api
     #    publishes as the `commit` field of GET /api/v1/status. It is read
-    #    from the mounted .env (live, never stale) and from the environment
-    #    as a fallback. A deployment from before the stamp existed has no
-    #    commit: the check is SKIPPED, because there is nothing to check.
-    #    A stamped commit whose archive does not resolve FAILS: the offer
-    #    is naming a file that is not there.
-    STAMPED_COMMIT=""
-    STAMP_KEY="DEPLOYED_COMMIT"
-    if [ -f "$ENV_FILE" ]; then
-        STAMPED_COMMIT=$(grep -E "^${STAMP_KEY}=" "$ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\r' | tr -d '"' || true)
-    fi
-    if [ -z "$STAMPED_COMMIT" ]; then
-        STAMPED_COMMIT="${DEPLOYED_COMMIT:-}"
-    fi
+    #    from THIS CONTAINER'S ENVIRONMENT, and from nowhere else.
+    #
+    #    WHY: the api publishes the value out of its OWN environment
+    #    (api/routes/diagnostics.py:58 reads os.getenv("DEPLOYED_COMMIT")),
+    #    and the compose `environment:` entry is what puts it there. The
+    #    mounted .env is a DIFFERENT source, so the two can disagree: the
+    #    check would then fetch the archive of a commit the api does NOT
+    #    publish, and report a false alarm about the offer.
+    #
+    #    MEASURED 2026-12-04 with `docker compose config`: with .env
+    #    holding DEPLOYED_COMMIT=old and the compose entry interpolating a
+    #    shell-only variable, the resolved api environment is
+    #    DEPLOYED_COMMIT: ""; with the entry interpolating DEPLOYED_COMMIT
+    #    itself it is the STALE "old". A stamp in the mounted file can
+    #    therefore NEVER be what the api publishes, so it is not read here
+    #    either.
+    #
+    #    A deployment with no stamp SKIPS the check, because there is
+    #    nothing to check. A stamped commit whose archive does not resolve
+    #    FAILS: the offer is naming a file that is not there.
+    STAMPED_COMMIT="${DEPLOYED_COMMIT:-}"
     if [ -z "$STAMPED_COMMIT" ]; then
         echo "  [ok] SKIP the source archive check: no DEPLOYED_COMMIT is stamped"
     else

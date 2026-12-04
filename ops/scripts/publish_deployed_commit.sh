@@ -18,13 +18,13 @@
 # running build never said which commit it was.
 #
 # There is ONE implementation of the stamp --
-# ops/scripts/record_deployed_commit.sh -- and the MANUAL deploy path calls
-# it: it writes DEPLOYED_COMMIT into .env, which docker-compose.yml hands to
-# the api service as env_file. The Elestio CI/CD build path calls NEITHER it
-# nor update.sh. MEASURED: the UpdateBuild log never mentions the stamp, and
-# the deployed .env (4,148 bytes / 141 lines) carries no DEPLOYED_COMMIT line
-# -- while the SAME host's stamp script works perfectly when it is called by
-# hand (its log line was DEPLOYED_COMMIT=59fee674a31196235730ab44c97deb5beb754de8).
+# ops/scripts/record_deployed_commit.sh -- and EVERY deploy path asks it for
+# the commit instead of taking the commit itself. The Elestio CI/CD build
+# path called NEITHER it nor update.sh. MEASURED: the UpdateBuild log never
+# mentions the stamp, and the deployed .env (4,148 bytes / 141 lines) carries
+# no DEPLOYED_COMMIT line -- while the SAME host's stamp script works
+# perfectly when it is called by hand (its log line was
+# DEPLOYED_COMMIT=59fee674a31196235730ab44c97deb5beb754de8).
 #
 # WHY IT NEVER WRITES .env (MEASURED, not guessed)
 # -------------------------------------------------
@@ -48,24 +48,50 @@
 # service is not running.
 #
 # THAT CLAIM HAS ONE DEPENDENCY, and it is stated here so nobody has to
-# guess: Compose resolves `${DEPLOYED_COMMIT}` from the shell environment
+# guess: Compose resolves an interpolated ${VAR} from the shell environment
 # FIRST and from the project `.env` file SECOND (MEASURED 2026-12-03 with
 # `docker compose config`: with the value only in `.env` the container gets
 # the `.env` value). So a stamp LEFT IN `.env` would be picked up by a later
 # deploy that does not set the variable -- and the api would publish a
 # commit it is NOT running.
 #
-# So nothing on the deploy host may leave a stamp in `.env`:
+# THAT DEPENDENCY IS NOW GONE, and it is gone BY CONSTRUCTION rather than by
+# circumstance. The variable docker-compose.yml interpolates is
+# PUBLISH_COMMIT, a name nothing ever writes into `.env`, and `environment:`
+# beats `env_file:` for the same key. MEASURED 2026-12-04 with `docker
+# compose config`, four cases:
+#   .env holds DEPLOYED_COMMIT=old, the entry reads ${DEPLOYED_COMMIT:-}
+#     -> the api gets "old": a commit it is NOT running;
+#   .env holds DEPLOYED_COMMIT=old, the entry reads ${PUBLISH_COMMIT:-}
+#     -> the api gets "": the stale file is ignored;
+#   .env holds DEPLOYED_COMMIT=old through `env_file:`, the entry is an
+#     explicit empty value -> the api gets "": `environment:` beats
+#     `env_file:`;
+#   the shell holds PUBLISH_COMMIT=new -> the api gets "new".
+#
+# So the api's published commit comes from the SHELL and from nowhere else:
+#   * THIS script exports PUBLISH_COMMIT before `docker compose up`;
+#   * the MANUAL deploy path (AGENTS.md) exports it too
+#     (`export PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh
+#     --print)`);
+#   * `update.sh` (the one-click installer's updater, a DIFFERENT
+#     deployment) exports it as well, right after its own stamp step.
+#
+# And no deploy path writes the stamp into `.env` any more:
 #   * the MANUAL deploy path (AGENTS.md) EXPORTS the validated commit
-#     (`export DEPLOYED_COMMIT=$(bash ops/scripts/record_deployed_commit.sh
-#     --print)`) instead of writing it into `.env`;
+#     instead of writing it into `.env`;
 #   * this script never writes `.env` either -- MEASURED: Elestio OWNS that
 #     file, and a lifecycle hook that changes it kills the build in 6-7
 #     seconds (its own `chmod -i`);
-#   * `update.sh` (the one-click installer's updater, a DIFFERENT
-#     deployment) DOES write `.env`, and that is safe there: it stamps and
-#     deploys in the same run, and refuses to deploy at all when the stamp
-#     fails.
+#   * `update.sh` asks the stamp script for the commit (`--print`, which
+#     writes nothing) and exports it, so the file it used to write is
+#     never written on any host.
+#
+# The name the api reads is still DEPLOYED_COMMIT -- that is the key in the
+# CONTAINER's environment, and it is what GET /api/v1/status publishes. What
+# the api can SEE, though, is only ever the shell's value: `environment:`
+# beats `env_file:`, so a stamp sitting in `.env` cannot be the commit the
+# api publishes.
 #
 # WHAT IT TOUCHES
 # ---------------
@@ -100,7 +126,14 @@ if [ -z "$COMMIT" ]; then
 fi
 
 # --- hand it to the containers ----------------------------------------------
-export DEPLOYED_COMMIT="$COMMIT"
+# PUBLISH_COMMIT, not DEPLOYED_COMMIT: the name is DELIBERATE. It is the
+# variable docker-compose.yml interpolates, and nothing ever writes it into
+# `.env` -- so Compose can never answer it from a stale file. MEASURED
+# 2026-12-04 with `docker compose config`: with a stale stamp in `.env` and
+# the entry reading ${DEPLOYED_COMMIT:-} the api gets the STALE commit; with
+# the entry reading ${PUBLISH_COMMIT:-} the api gets "" and the stale file
+# is ignored.
+export PUBLISH_COMMIT="$COMMIT"
 
 # --- which compose project owns the running containers ----------------------
 # Compose derives the project name from the directory by default, but the

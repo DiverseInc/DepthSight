@@ -91,21 +91,34 @@ services:
       - MCP_MEMORY_HOST=mcp-memory
       - MCP_MEMORY_PORT=8100
       # The commit this build was made from, so the api can publish it as the
-      # `commit` field of GET /api/v1/status. `environment:` wins over
-      # `env_file:`, and Compose resolves ${VAR} from the shell environment
-      # FIRST and from the project .env file second -- MEASURED 2026-12-03
-      # with `docker compose config` against this file: with the value only
-      # in .env the container gets the .env value, with it also in the
-      # shell the container gets the shell value, and with neither it gets
-      # an EMPTY value (which is why the `:-` is here: an unset variable
-      # must not turn into a noisy warning in every build log).
+      # `commit` field of GET /api/v1/status.
       #
-      # So BOTH deploy paths work: the automatic one
-      # (ops/scripts/publish_deployed_commit.sh) exports DEPLOYED_COMMIT
-      # before `docker compose up`, and the manual one in AGENTS.md keeps
-      # stamping .env. With neither, the value is empty and the api
-      # publishes NO commit -- which is the truth, not a lie.
-      - DEPLOYED_COMMIT=${DEPLOYED_COMMIT:-}
+      # The variable it is interpolated from is PUBLISH_COMMIT, and the NAME is
+      # the point: it is a SHELL-ONLY hand-off, and nothing ever writes it
+      # into `.env`. Compose resolves ${VAR} from the shell environment FIRST
+      # and from the project .env file SECOND (MEASURED 2026-12-03 with
+      # `docker compose config` against this file), so a variable whose name
+      # only the shell can hold is a variable that CANNOT be answered by a
+      # stale file.
+      #
+      # MEASURED 2026-12-04 with the same probe, four cases:
+      #   .env holds DEPLOYED_COMMIT=old, the entry reads ${DEPLOYED_COMMIT:-}
+      #     -> the api gets "old": a commit it is NOT running. This is the
+      #        hole that was closed.
+      #   .env holds DEPLOYED_COMMIT=old, the entry reads ${PUBLISH_COMMIT:-}
+      #     -> the api gets "": the stale file is ignored.
+      #   .env holds DEPLOYED_COMMIT=old through `env_file:`, the entry is an
+      #     explicit empty value -> the api gets "": `environment:` beats
+      #     `env_file:` for the same key.
+      #   the shell holds PUBLISH_COMMIT=new -> the api gets "new".
+      #
+      # So the api's commit comes from the SHELL and from nowhere else: the
+      # automatic deploy (ops/scripts/publish_deployed_commit.sh) exports
+      # PUBLISH_COMMIT before `docker compose up`, the manual deploy in
+      # AGENTS.md exports it too, and `update.sh` exports it as well. With
+      # none of them, the value is empty and the api publishes NO commit --
+      # which is the truth, not a lie.
+      - DEPLOYED_COMMIT=${PUBLISH_COMMIT:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -324,11 +337,13 @@ services:
       - POSTGRES_HOST=postgres
       - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-https://depthsight.diverseinc.net}
       # The ops sidecar checks that the archive the offer names really
-      # exists, and it reads the stamp from the mounted .env first and from
-      # its own environment second. The automatic deploy publishes the
-      # stamp into this container the same way it publishes it into the
-      # api (see the api service above for the resolution rules).
-      - DEPLOYED_COMMIT=${DEPLOYED_COMMIT:-}
+      # exists, and it reads the stamp from its OWN ENVIRONMENT -- the same
+      # source the api publishes from, because the api reads its own
+      # environment (api/routes/diagnostics.py). The mounted .env can never
+      # be what the api publishes: `environment:` beats `env_file:` and the
+      # interpolated variable is one nothing writes into `.env` (see the api
+      # service above for the measured rules).
+      - DEPLOYED_COMMIT=${PUBLISH_COMMIT:-}
     volumes:
       - backups:/backups
       - ops_state:/opt/ops/state

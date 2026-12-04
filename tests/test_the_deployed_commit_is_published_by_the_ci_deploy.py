@@ -17,10 +17,11 @@ WHY THE AUTOMATIC DEPLOY WAS THE ONE THAT MISSED IT
 There is exactly ONE implementation of the stamp,
 `ops/scripts/record_deployed_commit.sh`, and TWO deploy paths call it:
 
-  * the MANUAL path (AGENTS.md, the web terminal): it calls the script, which
-    writes `DEPLOYED_COMMIT=<sha>` into `.env`, which `docker-compose.yml`
-    hands to the api service as `env_file`;
-  * `update.sh` (the one-click installer's updater): the same script.
+  * the MANUAL path (AGENTS.md, the web terminal): it calls the script with
+    `--print` and EXPORTS the validated commit, and `docker-compose.yml`
+    hands that export to the api service through its `environment:` list;
+  * `update.sh` (the one-click installer's updater): the same script, with
+    `--print`, and the same export.
 
 The Elestio CI/CD build path calls NEITHER. MEASURED on the host: the
 UpdateBuild log never mentions the stamp script, and the deployed `.env`
@@ -41,13 +42,20 @@ So the fix never writes `.env`. It hands the commit to the RUNNING api
 container through the compose ENVIRONMENT instead:
 
   1. `docker-compose.yml` gives the api (and the ops sidecar) a
-     `DEPLOYED_COMMIT=${DEPLOYED_COMMIT:-}` entry. MEASURED with
-     `docker compose config` against the real compose file: the value is
-     resolved from the shell environment FIRST and from the project `.env`
-     file SECOND, so the manual path (stamp in `.env`) and the automatic path
-     (variable exported before `docker compose up`) BOTH work, and with
-     neither the value is EMPTY -- which the api publishes as no commit at
-     all, which is the truth rather than a lie;
+     `DEPLOYED_COMMIT=${PUBLISH_COMMIT:-}` entry. The variable it reads is
+     DELIBERATELY named `PUBLISH_COMMIT`: it is the shell-only hand-off, and
+     nothing ever writes that name into `.env`. MEASURED with `docker
+     compose config` against the real compose file, four cases:
+       .env holds DEPLOYED_COMMIT=old, the entry reads ${DEPLOYED_COMMIT:-}
+         -> the api gets "old": a commit it is NOT running;
+       .env holds DEPLOYED_COMMIT=old, the entry reads ${PUBLISH_COMMIT:-}
+         -> the api gets "": the stale file is ignored;
+       .env holds DEPLOYED_COMMIT=old through `env_file:`, the entry is an
+         explicit empty value -> the api gets "": `environment:` beats
+         `env_file:`;
+       the shell holds PUBLISH_COMMIT=new -> the api gets "new".
+     With no export at all the value is EMPTY -- which the api publishes as
+     no commit at all, which is the truth rather than a lie;
   2. `ops/scripts/publish_deployed_commit.sh` asks the ONE stamp script for
      the validated commit (`--print`: all the same refusals, no write), hands
      it to compose through the environment, re-creates ONLY the api and the
@@ -67,15 +75,24 @@ actually ran. If the hook is missing, the api publishes NO commit -- exactly
 as it does today -- instead of a stale one.
 
 AND THE DEPENDENCY THAT TRUTH HAS, stated here so it is not lost:
-Compose resolves `${DEPLOYED_COMMIT}` from the shell environment FIRST and
-from the project `.env` file SECOND (MEASURED with `docker compose config`).
-A stamp LEFT IN `.env` would therefore be picked up by a later deploy that
-never set the variable, and the api would publish a commit it is not running.
-So nothing on the deploy host may leave a stamp in `.env`: the manual path
-(AGENTS.md) EXPORTS the validated commit instead of writing it there, and
-the hook never touches the file. `tests/test_update_sh_never_writes_the_stamp.py`
-pins the same thing from the other side, and the test below pins that the
-manual path asks for `--print`.
+Compose resolves an interpolated `${VAR}` from the shell environment FIRST
+and from the project `.env` file SECOND (MEASURED with `docker compose
+config`), and `environment:` beats `env_file:` for the same key. A stamp
+LEFT IN `.env` would therefore be picked up by a later deploy that never set
+the variable, and the api would publish a commit it is not running.
+
+That dependency is now GONE BY CONSTRUCTION rather than by circumstance,
+which is what the review panel asked for on 2026-12-04:
+  * the variable the compose file interpolates is `PUBLISH_COMMIT`, a name
+    NO deploy path writes into `.env`, so the stale-file answer cannot even
+    be produced (MEASURED above);
+  * and no deploy path leaves a stamp in `.env` any more: the manual path
+    (AGENTS.md) EXPORTS the validated commit, the hook never touches the
+    file, and `update.sh` asks the stamp script for `--print` and exports
+    that too.
+`tests/test_update_sh_never_writes_the_stamp.py` pins the same thing from
+the other side, and the test below pins that the manual path asks for
+`--print`.
 """
 
 import base64
@@ -237,7 +254,13 @@ def _drive_publish(
         '      if [ -n "${FAKE_FAIL_FIRST:-}" ] && [ "$n" -le "$FAKE_FAIL_FIRST" ]; then\n'
         '        printf "%s\\n" "0000000000000000000000000000000000000000"\n'
         "      else\n"
-        '        printf "%s\\n" "${DEPLOYED_COMMIT:-}"\n'
+        # The container carries DEPLOYED_COMMIT, but the shell that created it
+        # carried PUBLISH_COMMIT: docker-compose.yml maps the one onto the
+        # other (`DEPLOYED_COMMIT=${PUBLISH_COMMIT:-}`), and `environment:`
+        # beats `env_file:` -- MEASURED 2026-12-04 with `docker compose
+        # config`. So the fake answers with the shell's value, under the key
+        # the container really has.
+        '        printf "%s\\n" "${PUBLISH_COMMIT:-}"\n'
         "      fi\n"
         "      exit 0\n"
         "      ;;\n"
@@ -439,13 +462,76 @@ class TestTheComposeFileCarriesTheStamp:
         )
 
     def test_the_api_keeps_reading_the_environment_file(self):
-        """The manual path still works: the stamp script writes `.env`, and
-        the api still gets that file."""
+        """The api still reads `.env` -- for everything ELSE.
+
+        The api service needs that file for all the OTHER configuration it
+        carries (the database password, the API keys, the domain), so it must
+        keep `env_file: .env`. What changed is only the STAMP: it no longer
+        travels through that file, because a value in `.env` can be answered
+        by a LATER deploy that never set it, and the api would then publish a
+        commit it is NOT running."""
         block = _compose_service_block("api")
         assert "env_file: .env" in block, (
-            "the api service must keep reading .env, or the documented manual "
-            "deploy (which stamps .env) stops working"
+            "the api service must keep reading .env, or it loses every other "
+            "setting it carries"
         )
+
+    def test_the_stamp_comes_from_a_variable_nothing_writes_into_the_env_file(self):
+        """The published commit must come from the SHELL and from nowhere else.
+
+        MEASURED 2026-12-04 with `docker compose config`: Compose resolves an
+        interpolated `${VAR}` from the shell environment FIRST and from the
+        project `.env` file SECOND, and `environment:` beats `env_file:` for
+        the same key. So a stamp LEFT IN `.env` by another deploy path is
+        picked up by the next deploy that does not set the variable -- and the
+        api publishes a commit it is NOT running, which is the one promise the
+        AGPL-3.0 section 13 offer must not break.
+
+        The entry therefore interpolates PUBLISH_COMMIT, a name NO deploy path
+        writes into `.env`: with `DEPLOYED_COMMIT=old` sitting in `.env` the
+        api's resolved environment is `DEPLOYED_COMMIT: ""`, not "old".
+        """
+        for service in STAMPED_SERVICES:
+            stamped = [
+                e for e in _environment_entries(service) if "DEPLOYED_COMMIT" in e
+            ]
+            assert stamped, f"the {service} service has no DEPLOYED_COMMIT entry"
+            assert "${PUBLISH_COMMIT:-}" in stamped[0], (
+                f"the {service} service's DEPLOYED_COMMIT entry must "
+                f"interpolate PUBLISH_COMMIT, a name nothing writes into .env: "
+                f"{stamped[0]!r}. Interpolating DEPLOYED_COMMIT itself lets a "
+                "stale stamp in .env answer the question -- MEASURED "
+                "2026-12-04: the api would get the STALE commit."
+            )
+
+    def test_no_deploy_path_asks_the_stamp_script_to_write_the_env_file(self):
+        """No deploy path may leave a stamp in `.env`.
+
+        The stamp script can still RECORD -- it is the one implementation of
+        the stamp -- but no deploy path may use that mode any more: a stamp in
+        `.env` survives the deploy that wrote it, and Compose answers an unset
+        variable from that file, so a later deploy that does not set the
+        variable would publish the OLD commit. Every deploy path asks the
+        stamp script for `--print` (which writes nothing) and exports the
+        value instead."""
+        stamp_script = "ops/scripts/record_deployed_commit.sh"
+        for path in (REPO_ROOT / "update.sh", REPO_ROOT / "AGENTS.md"):
+            text = path.read_text(encoding="utf-8")
+            calls = [
+                line for line in text.splitlines()
+                if stamp_script in line
+                and not line.strip().startswith("#")
+                # Only an INVOCATION counts: prose that merely names the
+                # script (this very docstring does) is not a call.
+                and ("bash " in line or "$(" in line or " sh " in line)
+            ]
+            assert calls, f"{path.name} never calls the stamp script"
+            for line in calls:
+                assert "--print" in line, (
+                    f"{path.name} calls the stamp script in RECORD mode: "
+                    f"{line.strip()!r}. That writes DEPLOYED_COMMIT into .env, "
+                    "and a stamp in .env outlives the deploy that wrote it."
+                )
 
     def test_the_value_is_optional(self):
         """With nothing set, the value is EMPTY -- and an empty value is
@@ -735,8 +821,8 @@ class TestThePublishScript:
 class TestTheManualPathLeavesNoStampInTheEnvironmentFile:
     """THE STALE-STAMP CLOSURE.
 
-    MEASURED 2026-12-03 by the reviewer panel: Compose resolves
-    `${DEPLOYED_COMMIT}` from the shell environment FIRST and from the
+    MEASURED 2026-12-03 by the reviewer panel: Compose resolves an
+    interpolated `${VAR}` from the shell environment FIRST and from the
     project `.env` file SECOND, and the MANUAL deploy path used to WRITE the
     stamp into that `.env`. So a stamp left there would be picked up by a
     later deploy that never sets the variable -- the CI deploy whose hook
@@ -746,6 +832,16 @@ class TestTheManualPathLeavesNoStampInTheEnvironmentFile:
     EXPORTS it (`--print`, which writes nothing), and the value travels to
     the container through the compose environment like the automatic path's
     value does. This test is the guard on that closure.
+
+    MEASURED 2026-12-04 by the reviewer panel again: the closure was only
+    HALF closed -- `update.sh` still wrote the stamp into `.env`, so the
+    invariant could be broken by a host that ran it. The closure is now
+    complete on BOTH sides:
+      * no deploy path writes the stamp into `.env` any more (this class and
+        `test_no_deploy_path_asks_the_stamp_script_to_write_the_env_file`);
+      * and the compose entry interpolates a variable that no file can hold,
+        so even a stamp left in `.env` cannot answer it
+        (`test_the_stamp_comes_from_a_variable_nothing_writes_into_the_env_file`).
     """
 
     def _manual_block(self) -> str:
@@ -782,6 +878,43 @@ class TestTheManualPathLeavesNoStampInTheEnvironmentFile:
             "the manual deploy path must EXPORT the validated commit, so "
             "Compose hands it to the container"
         )
+        for line in exports:
+            assert "PUBLISH_COMMIT" in line, (
+                f"the manual deploy path must export the variable the compose "
+                f"file interpolates, PUBLISH_COMMIT: {line.strip()!r}. Exporting "
+                "a different name hands the container nothing, and the api "
+                "would publish no commit at all."
+            )
+
+    def test_every_deploy_path_exports_the_variable_the_compose_file_reads(self):
+        """The export and the compose entry have to name the SAME variable.
+
+        The compose entry reads `${PUBLISH_COMMIT:-}` and the container's key
+        is `DEPLOYED_COMMIT`; the shell has to carry the value under the
+        name the entry interpolates, or the api publishes no commit. This is
+        the seam between three files -- AGENTS.md, `update.sh` and
+        `ops/scripts/publish_deployed_commit.sh` -- and it is checked here so
+        a rename on one side cannot silently break the other."""
+        entry = [
+            e for e in _environment_entries("api") if "DEPLOYED_COMMIT" in e
+        ]
+        assert entry, "the api service has no DEPLOYED_COMMIT entry"
+        variable = entry[0].split("${", 1)[1].split(":-", 1)[0]
+        for path in (
+            REPO_ROOT / "update.sh",
+            REPO_ROOT / "ops" / "scripts" / "publish_deployed_commit.sh",
+            AGENTS_MD,
+        ):
+            text = path.read_text(encoding="utf-8")
+            exports = [
+                line for line in text.splitlines()
+                if "export" in line and variable in line
+            ]
+            assert exports, (
+                f"{path.name} never exports {variable}, which is the variable "
+                f"docker-compose.yml interpolates for the api. The api would "
+                "publish no commit."
+            )
 
 
 # --------------------------------------------------------------------------
