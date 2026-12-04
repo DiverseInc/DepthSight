@@ -17,9 +17,13 @@ review panel on 2026-11-07, both fixed by `ops/scripts/record_deployed_commit.sh
    chance.
 
 2. The commit has to reach the running service with no human in the loop.
-   `docker-compose.yml` gives the `api` service `env_file: .env`, so a
-   `DEPLOYED_COMMIT` line written into `.env` travels WITH the container and
-   comes back out of `GET /api/v1/status` as the `commit` field.
+   `docker-compose.yml` gives the `api` service the commit in its
+   `environment:` list (`DEPLOYED_COMMIT=${PUBLISH_COMMIT:-}`), so the
+   EXPORTED value travels WITH the container and comes back out of
+   `GET /api/v1/status` as the `commit` field. MEASURED 2026-12-04:
+   `environment:` beats `env_file:`, and the interpolated variable is one
+   that no file can hold, so a stamp left in `.env` can never be the commit
+   the api publishes.
 
 3. The stamped commit has to EXIST IN THE PUBLIC REPOSITORY, ON ITS `main`
    BRANCH, AND THE LIVE REMOTE HAS TO CONFIRM IT. The offer points a reader

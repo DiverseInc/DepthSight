@@ -260,6 +260,60 @@ echo "ADMIN_EMAIL=$EMAIL" >> .env
 echo "EMAIL_CONFIRMATION_ENABLED=false" >> .env
 echo "IS_CENTRAL_HUB=false" >> .env
 
+# 5b. The commit the running api publishes
+#
+# The api publishes the commit it was BUILT from as the `commit` field of
+# GET /api/v1/status, and the AGPL-3.0 section 13 offer at /source points a
+# reader at the archive of that commit. The commit is computed in EXACTLY ONE
+# place -- ops/scripts/record_deployed_commit.sh -- and every deploy path
+# that STARTS the api has to hand that value to the container.
+#
+# The two lines below are the product's shape:
+#
+#     PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh --print)
+#     export PUBLISH_COMMIT
+#
+# The export is a SEPARATE line on purpose: `export X=$(cmd)` returns 0
+# whatever `cmd` returned, so it would MASK a refused stamp and the install
+# would carry on with an EMPTY commit.
+#
+# The stamp is taken AFTER .env exists (the stamp script refuses without it:
+# .env holds the live secrets and it is the operator's file) and BEFORE the
+# compose up below (the api has to be STARTED with the stamp already in its
+# environment).
+#
+# WHY A REFUSED STAMP DOES NOT STOP THE INSTALL: the installer is the
+# product and the commit is metadata. This script does NOT verify the origin
+# in the "Detected local project files" branch (deploy.sh:89-91) -- it
+# installs whatever checkout it finds -- and the stamp script refuses for
+# reasons that have nothing to do with the origin: a directory that is not a
+# git checkout at all, a checkout with local changes, a commit that is not
+# published on main, and a remote it cannot reach. Stopping the install
+# there would leave a fresh box with NO product at all, so the stamp step
+# does not abort the install: errexit is off for the ONE line that asks for
+# the stamp, a refused stamp leaves PUBLISH_COMMIT EMPTY, and the refusal is
+# reported loudly below. The api then publishes NO commit -- no commit
+# rather than a wrong commit.
+#
+# AND THE INSTALL'S OWN STATUS IS NOT A SUCCESS: OWNER'S DECISION,
+# 2026-12-04 ("Yes, red badge") -- a deploy that finishes without
+# publishing the commit must not report success. So an install that did not
+# publish the commit ends with a non-zero status and no SUCCESS banner (see
+# the end of this script), the same way the CI/CD pipeline's post-deploy
+# hook now reports FAILED. The site is up either way: the containers are
+# started before that status is decided.
+set +e
+PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh --print)
+export PUBLISH_COMMIT
+set -e
+if [ -z "$PUBLISH_COMMIT" ]; then
+    echo -e "${RED}[!] The commit stamp was REFUSED -- the reason is printed above.${NC}"
+    echo -e "${RED}[!] The install continues, but the api will publish NO commit:${NC}"
+    echo -e "${RED}[!] the source offer at /source will name no commit for this build.${NC}"
+else
+    echo -e "${GREEN}[+] This deployment publishes commit ${PUBLISH_COMMIT}${NC}"
+fi
+
 # 6. Start Engine
 COMPOSE_CMD="docker compose"
 if [ "$START_BITCART" == "y" ] || [ "$START_BITCART" == "Y" ]; then
@@ -287,6 +341,23 @@ if ! grep -q "update_trigger" /etc/crontab; then
     echo -e "${GREEN}[+] Cron job successfully configured in /etc/crontab${NC}"
 else
     echo -e "${GREEN}[+] Cron job already configured in /etc/crontab${NC}"
+fi
+
+# 8. The install's own status
+#
+# OWNER'S DECISION, 2026-12-04 ("Yes, red badge"): a deploy that finishes
+# without publishing the commit must not report success. The site IS up at
+# this point -- the containers are running -- so this status is a true
+# report of a step that did not do its job and not a false alarm about the
+# site: the running build names no commit, so the source offer at /source
+# cannot name the build's commit.
+if [ -z "$PUBLISH_COMMIT" ]; then
+    echo -e "${RED}------------------------------------------------"
+    echo "[!] DepthSight is installed and running at $PROTOCOL://$DOMAIN,"
+    echo "[!] but this deployment does NOT publish a commit, so the deploy"
+    echo "[!] is reported FAILED. The reason is in the log above."
+    echo "------------------------------------------------${NC}"
+    exit 1
 fi
 
 echo -e "${GREEN}------------------------------------------------"
