@@ -12,6 +12,11 @@
 #
 #     [ok] SKIP the source archive check: no DEPLOYED_COMMIT is stamped
 #
+# (that was the PRE-FIX wording of the log. The smoke test now says
+# "[warn] SKIP the source archive check: the running build names no
+# commit", because a build that names no commit is not a healthy
+# result - it is a missing fact, and it says so.)
+#
 # So the offer had no commit to name: it fell back to "the tip of main, and
 # email the owner for the exact one". The promise that the archive is the
 # exact tree of the running build was not machine-checkable, because the

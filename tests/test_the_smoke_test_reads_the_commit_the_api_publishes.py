@@ -59,8 +59,8 @@ it named two holes.
   mutation).
 
 * N4 (LOW, but real) had NO TEST AT ALL: the smoke test's LOUD-FAILURE
-  branch -- ops/scripts/smoke-test.sh:322-327 (a 404 -> `[FAIL]`, an empty
-  body -> `[FAIL]`) and the `exit "$FAIL"` at :338 -- was uncovered, while
+  branch -- ops/scripts/smoke-test.sh:326-331 (a 404 -> `[FAIL]`, an empty
+  body -> `[FAIL]`) and the `exit "$FAIL"` at :342 -- was uncovered, while
   the SKIP case was covered. A gate that fails silently is exactly what
   this project is trying to prevent, so the loud-failure branch is now
   driven against a stub GitHub that answers 404, and against one that
@@ -88,9 +88,23 @@ FILE_COMMIT = "2222222222222222222222222222222222222222"
 # The URL the offer promises, for a given commit.
 ARCHIVE_URL = "https://github.com/DiverseInc/DepthSight/archive/{commit}.tar.gz"
 
-# The exact line the ops tooling greps for. It is pinned verbatim because
-# other tooling matches it, so it must not be reworded.
-SKIP_LINE = "  [ok] SKIP the source archive check: no DEPLOYED_COMMIT is stamped"
+# The exact line the smoke test prints when the running build names no
+# commit. It is pinned verbatim because other tooling matches it: the
+# substring "SKIP the source archive check" is what
+# tests/test_the_offer_is_served_over_a_verified_certificate.py greps for
+# (its own assertion), so that part of the line must not be reworded.
+#
+# MEASURED 2026-12-04 (review panel, round 5): the line used to be
+# "  [ok] SKIP the source archive check: no DEPLOYED_COMMIT is stamped",
+# which presented a build that names NO commit as a SUCCESS. It now says
+# what the case really is -- the running build names no commit -- and it
+# is a warning, not an [ok]. The case still does not FAIL the smoke test,
+# still writes no alert file
+# and still leaves the exit status alone: the DEPLOY that did not publish
+# the commit reports itself FAILED (owner's decision, 2026-12-04), and this
+# script runs against the RUNNING site, whose health a missing stamp does
+# not change.
+SKIP_LINE = "  [warn] SKIP the source archive check: the running build names no commit (no DEPLOYED_COMMIT is stamped), so there is no archive to fetch"
 
 # The spellings that name an ENVIRONMENT FILE.
 #
@@ -533,8 +547,8 @@ class TestTheSmokeTestFailsLoudly:
         is exactly what this project is trying to prevent.
 
         MEASURED 2026-12-04 by the 13-engine panel (N4): the smoke test's
-        LOUD-FAILURE branch -- ops/scripts/smoke-test.sh:322-327 (a 404 ->
-        `[FAIL]`, an empty body -> `[FAIL]`) and the `exit "$FAIL"` at :338
+        LOUD-FAILURE branch -- ops/scripts/smoke-test.sh:326-331 (a 404 ->
+        `[FAIL]`, an empty body -> `[FAIL]`) and the `exit "$FAIL"` at :342
         -- had NO test at all, while the SKIP case was covered. MEASURED
         2026-12-03: the whole block is piped into `tee`, so it runs in a
         SUBSHELL and the FAIL=1 set inside it never reaches the parent
@@ -580,7 +594,7 @@ class TestTheSmokeTestFailsLoudly:
         empty file is not a download.
 
         MEASURED 2026-12-04 by the 13-engine panel (N4): the empty-body
-        branch -- ops/scripts/smoke-test.sh:325-327 -- was untested here.
+        branch -- ops/scripts/smoke-test.sh:329-331 -- was untested here.
         MEASURED 2026-12-04 in the mutation worktree (C:/dev/smoke-r4): with
         the branch dropped, the run exits 0 and the operator is told
         nothing.

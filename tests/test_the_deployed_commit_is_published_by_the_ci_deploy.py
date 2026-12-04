@@ -64,10 +64,18 @@ container through the compose ENVIRONMENT instead:
      the validated commit (`--print`: all the same refusals, no write), hands
      it to compose through the environment, re-creates ONLY the api and the
      ops sidecar, and READS THE VALUE BACK OUT of the running container;
-  3. the Elestio pipeline runs that script as its post-deploy hook. A hook
-     failure must never fail a deploy -- availability outranks metadata --
-     so the hook command ends in `; exit 0` and the refusal stays visible in
-     the build log.
+  3. the Elestio pipeline runs that script as its post-deploy hook. The hook
+     does not mask its failure: OWNER'S DECISION, 2026-12-04 ("Yes, red
+     badge") -- a deploy that finishes without publishing the commit must
+     not report success -- so the hook command has no `; exit 0`, and a
+     refused stamp (or a running api that does not carry the commit) makes
+     the post-deploy command exit non-zero, which the pipeline reports as
+     FAILED. The site does not go down for it: the deploy has ALREADY
+     COMPLETED by the time the post-deploy command runs, and the containers
+     are up and serving the new build. The residual cost, stated plainly: a
+     transient failure on the host (GitHub unreachable during the hook, for
+     example) turns the pipeline red on a healthy site -- a true report of a
+     failed step, not a false alarm about the site.
 
 WHAT WOULD BE A LIE, AND IS NOT DONE HERE
 -----------------------------------------
@@ -951,15 +959,31 @@ class TestThePipelineHook:
             "repository instead of against memory"
         )
 
-    def test_the_hook_cannot_fail_the_deploy(self):
-        """Availability outranks metadata: a stamp that cannot be written
-        must not take the site down with it."""
+    def test_the_hook_does_not_mask_its_failure(self):
+        """The pipeline must report FAILED when the running build names no
+        commit (owner's decision, 2026-12-04).
+
+        The publish script already exits 1 on a refused stamp and on a
+        read-back mismatch, and its own message says the site is untouched
+        and the containers are running. The hook command must let that exit
+        status reach the pipeline: a `; exit 0` at the end of it would
+        swallow it, and the build would report SUCCESS for a deploy that did
+        not publish the commit.
+
+        The site is not taken down by it: the deploy has ALREADY COMPLETED
+        by the time the post-deploy command runs -- the containers are up
+        and serving the new build.
+        """
         commands = _hook_commands()
         assert commands, "AGENTS.md does not show the hook command"
         for line in commands:
-            assert line.endswith("exit 0"), (
-                f"the hook command must end in `; exit 0`, or a failed stamp "
-                f"would fail the deploy: {line!r}"
+            assert not line.rstrip().endswith("exit 0"), (
+                "the hook command must NOT end in `; exit 0`: a refused stamp, "
+                "or a running api that does not carry the commit, has to make "
+                "the post-deploy command exit non-zero so the pipeline reports "
+                "FAILED (owner's decision, 2026-12-04). The site is not taken "
+                "down by it -- the deploy has already completed by the time "
+                f"the post-deploy command runs: {line!r}"
             )
 
     def test_the_hook_never_writes_the_environment_file(self):

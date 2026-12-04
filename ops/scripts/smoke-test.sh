@@ -103,7 +103,7 @@ check_offer_certificate() {
 API_STATUS_CODE=""
 API_STATUS=""
 
-# The api's OWN severity vocabulary (api/routes/diagnostics.py:159-166):
+# The api's OWN severity vocabulary (api/routes/diagnostics.py:164-171):
 #
 #   ok / idle   -> everything is fine (idle = nothing is subscribed)
 #   degraded    -> a component is degraded: ONE market-data stream went
@@ -295,7 +295,7 @@ check_api_status() {
     #    from THIS CONTAINER'S ENVIRONMENT, and from nowhere else.
     #
     #    WHY: the api publishes the value out of its OWN environment
-    #    (api/routes/diagnostics.py:58 reads os.getenv("DEPLOYED_COMMIT")),
+    #    (api/routes/diagnostics.py:63 reads os.getenv("DEPLOYED_COMMIT")),
     #    and the compose `environment:` entry is what puts it there. The
     #    mounted .env is a DIFFERENT source, so the two can disagree: the
     #    check would then fetch the archive of a commit the api does NOT
@@ -309,12 +309,16 @@ check_api_status() {
     #    therefore NEVER be what the api publishes, so it is not read here
     #    either.
     #
-    #    A deployment with no stamp SKIPS the check, because there is
-    #    nothing to check. A stamped commit whose archive does not resolve
-    #    FAILS: the offer is naming a file that is not there.
+    #    A deployment with no stamp SKIPS the check, and the skip is REPORTED
+    #    as a warning and not as an [ok]: the running build names no commit.
+    #    It is not a FAILURE here: the DEPLOY that did not publish the commit
+    #    reports itself FAILED (owner's decision, 2026-12-04), and this script
+    #    runs against the RUNNING site, whose health a missing stamp does not
+    #    change. Whether an un-stamped build should ALERT is the owner's open
+    #    decision. A stamped commit whose archive does not resolve FAILS.
     STAMPED_COMMIT="${DEPLOYED_COMMIT:-}"
     if [ -z "$STAMPED_COMMIT" ]; then
-        echo "  [ok] SKIP the source archive check: no DEPLOYED_COMMIT is stamped"
+        echo "  [warn] SKIP the source archive check: the running build names no commit (no DEPLOYED_COMMIT is stamped), so there is no archive to fetch"
     else
         ARCHIVE_URL="https://github.com/DiverseInc/DepthSight/archive/${STAMPED_COMMIT}.tar.gz"
         ARCHIVE_BODY=$(mktemp)

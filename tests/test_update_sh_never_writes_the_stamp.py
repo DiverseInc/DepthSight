@@ -125,6 +125,68 @@ here, and each one is closed by a MUTANT that goes RED.
       verbs and two variable names. A right-hand side that is
       COMMIT-SHAPED is an offender now, whatever the variable is called.
 
+WHAT CHANGED ON 2026-12-04, ROUND 6 (THE PANEL'S THREE SURVIVORS)
+------------------------------------------------------------------
+The round-5 panel measured three mutants that SURVIVED the whole nine-suite
+run at 310 passed. All three were GUARD-COVERAGE gaps -- holes in what the
+guard LOOKS AT, not defects in the product -- and each is closed here by a
+mutant that goes RED.
+
+  N3   the guard collected its deploy sources with a `*.sh` glob, so a deploy
+       path in a file WITHOUT the .sh extension was invisible to the whole
+       suite: the panel's mutant (`ops/scripts/publish_commit`, a second
+       implementation in a file with no extension) left the run at 310
+       passed. The scope is now EXPLICIT -- see `_deploy_source_files`.
+  N11  the guard read only the ```bash fences of the markdown deploy paths,
+       so a deploy block fenced ```sh -- a very common spelling -- was
+       invisible: the panel's mutant left the run at 310 passed. The shell
+       fences are now a NAMED set -- see `SHELL_FENCE_LANGUAGES`.
+  N14  the "commit-shaped right-hand side" rule named three shapes, so a
+       commit read out of a git-host API (the BRANCHES API) and parsed with
+       grep was invisible: the panel's mutant left the run at 310 passed.
+       The rule now names the git-host endpoints that hand out a commit id
+       and the shape of a git object id itself, so the PARSER no longer
+       decides whether the commit is seen.
+
+AND THE CONTRACT THAT CHANGED WITH THEM (2026-12-04, the owner's decision)
+
+The one-click installer (deploy.sh) now TAKES the stamp, and it takes it in
+a shape that NEUTRALISES the refusal:
+
+    set +e
+    PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh --print)
+    export PUBLISH_COMMIT
+    set -e
+
+That is deliberate and it is CORRECT for the installer: a fresh box must not
+be killed by a stamp refusal, because deploy.sh's fork checks sit only in
+its CLONE branch and the stamp script refuses for reasons (no .git, a dirty
+tree, a commit that is not on main, a remote it cannot reach) that have
+nothing to do with the product working. The install continues, publishes NO
+commit -- the truth, never a wrong one -- and ends with a non-zero status.
+
+On update.sh and in the AGENTS.md manual block the opposite holds: a refused
+stamp must ABORT the deploy. So the rule below is EXACTLY that distinction:
+a deploy path that takes the stamp may not run the stamp step with errexit
+off -- EXCEPT the installer, which is exempt by name (INSTALLER_SH) and by
+nothing else.
+
+WHAT IS NOT ENFORCED HERE, AND WHERE IT IS ENFORCED
+
+The post-deploy hook's exit status. OWNER'S DECISION 2026-12-04 ("Yes, red
+badge"): a deploy that finishes without publishing the commit must report
+FAILED, so the documented hook may not swallow the publish script's failure.
+
+The `_masks_the_exit_status` rule enforces the ONE-LINE export shape on the
+stamp step (`export X=$(cmd)` returns 0 whatever `cmd` returned). It does NOT
+reach a `; exit 0` on a LATER hook line, and this file does not police that
+either -- MEASURED 2026-12-04, the commit this file was written against
+(6fb6202) still carries the OLD hook (`... publish_deployed_commit.sh; exit
+0`) in AGENTS.md, so a rule here would make the nine-suite run RED on the
+pristine tree. The policy is pinned by the product test that asserts the
+hook command does NOT end in `exit 0`
+(tests/test_the_deployed_commit_is_published_by_the_ci_deploy.py).
+
 WHAT THIS FILE CLAIMS, AND HOW FAR THAT IS PROVEN
 --------------------------------------------------
 "The new rules are STRICTLY WIDER than the rule they replaced" is NOT what
@@ -150,8 +212,8 @@ exist, and it is there for a MEASURED reason:
 ops/scripts/publish_deployed_commit.sh, and the api reads the key
 `DEPLOYED_COMMIT` -- not a variable whose name happens to contain it.
 
-The corpus is 27,648 generated spellings (24 prefixes x 3 assignment forms x
-2 names x 24 value forms x 8 suffixes) plus the shapes that are written out
+The corpus is 31,104 generated spellings (24 prefixes x 3 assignment forms x
+2 names x 27 value forms x 8 suffixes) plus the shapes that are written out
 by hand. The round-4 panel swept a corpus of the same size independently and
 measured the same DIRECTION of the relation, so the numbers below are a
 reproduction and not a claim.
@@ -186,6 +248,46 @@ OPS_README_MD = "ops/README.md"
 UPDATE_SH = "update.sh"
 PUBLISH_SCRIPT = "ops/scripts/publish_deployed_commit.sh"
 
+# The directory that holds this repository's deploy scripts.
+#
+# MEASURED 2026-12-04 (round-5 panel): the guard collected its deploy sources
+# with a `*.sh` glob, so a deploy path in a file WITHOUT the .sh extension was
+# invisible to the WHOLE suite -- the panel's mutant N3 (a second
+# implementation in `ops/scripts/publish_commit`) left the nine-suite run at
+# 310 passed. The scope is therefore EXPLICIT rather than extension-shaped:
+# everything under this directory is a deploy source, whatever it is called.
+# A script without an extension is still a script the operator can run.
+OPS_SCRIPTS_DIR = "ops/scripts"
+
+# The cron file: a shell-command file with NO extension, which the deploy
+# paths' scheduler reads (it is what runs the smoke test and the backup
+# every night). It is the only extensionless shell file in the repository,
+# and a second implementation planted in it would publish a commit that the
+# one implementation never validated.
+CRONTAB = "ops/crontab"
+# Read BY PATH, so that the observability analysis can attribute the file to
+# this test: a path that is only known at RUNTIME -- a file yielded by
+# os.walk -- is NOT attributed to a specific file.
+CRONTAB_PATH = REPO_ROOT / CRONTAB
+
+# The ONE deploy path whose contract is to SURVIVE a refused stamp: the
+# one-click installer.
+#
+# OWNER'S DECISION 2026-12-04 ("Yes, red badge") and the contract of
+# deploy.sh: a fresh box must not be killed by a stamp refusal. deploy.sh's
+# fork checks sit only in its CLONE branch, so a local-files install has no
+# verified origin at all, and the stamp script refuses for reasons (no .git,
+# a dirty tree, a commit that is not on main, a remote it cannot reach) that
+# have nothing to do with the product working. So the install continues and
+# publishes NO commit -- the truth, never a wrong one -- and says so loudly
+# and ends with a non-zero status.
+#
+# The exemption is for THIS rule ONLY, and only for the installer: every
+# other rule (the hand-over, the export, the commit shapes) still applies to
+# deploy.sh, and the deploy paths that MUST abort on a refusal (update.sh and
+# the AGENTS.md manual block) are not exempt at all.
+INSTALLER_SH = "deploy.sh"
+
 # The ONE public repository the stamp script will accept as `origin`. The
 # sandbox rewrites it onto a local bare repository with an insteadOf rule,
 # so the real check runs without touching the network.
@@ -201,6 +303,25 @@ SKIP_DIRS = {
     ".pytest_cache", "data", "data_storage", "logs", ".review", ".agent",
     ".scratch", "scratch", "md", ".smart-env", "dist", "build",
 }
+
+# The fence languages that denote a SHELL PROGRAM.
+#
+# MEASURED 2026-12-04 (round-5 panel): the guard read only the ```bash
+# fences, so a deploy block fenced ```sh -- a very common spelling -- was
+# invisible to the WHOLE suite: the panel's mutant N11 left the nine-suite
+# run at 310 passed.
+#
+# WHY THIS SET, AND NOT A WIDER ONE:
+#   * `bash` -- the spelling this repository's own deploy blocks use;
+#   * `sh` -- the POSIX spelling, and the most common alternative;
+#   * `shell` -- the generic spelling several doc generators emit;
+#   * `console` and `shell-session` are NOT in the set on purpose: a
+#     terminal TRANSCRIPT interleaves OUTPUT with commands, so a line of
+#     output (the contents of `.env`, the line a `git log` printed) is not a
+#     command, and judging it as one would flag the product's own output;
+#   * `json`, `yaml`, `python`, `text`, `mermaid` and an unlabelled fence
+#     are NOT shell: they are data, other languages, or prose.
+SHELL_FENCE_LANGUAGES = ("bash", "sh", "shell")
 
 # The names that CARRY a commit, and therefore may only ever hold a value the
 # one implementation validated:
@@ -231,12 +352,51 @@ _STAMP_VALUE_RE = re.compile(
 STAMP_OUTPUT = "$(bash " + STAMP_SCRIPT + " --print)"
 
 
-def _shell_scripts():
-    for dirpath, dirnames, filenames in os.walk(REPO_ROOT):
+def _deploy_source_files(root=None):
+    """Every file that can hold a deploy path, whatever its extension.
+
+    THE SCOPE, AND WHY IT IS EXPLICIT (MEASURED 2026-12-04, round-5 panel):
+
+      * every `*.sh` file in the repository -- a shell script is a deploy
+        path wherever it lives;
+      * EVERY file under `ops/scripts/`, whatever it is called -- that
+        directory is where this repository keeps its deploy scripts, and a
+        script put there without a `.sh` suffix is still one the operator
+        can run. The panel's mutant N3 (`ops/scripts/publish_commit`) left
+        the whole nine-suite run at 310 passed, because the old scope was
+        shaped by the EXTENSION instead of by the ROLE;
+      * `ops/crontab` is added by name below (it is read by path, so the
+        observability analysis can attribute it).
+
+    What is deliberately NOT in the scope, and why:
+
+      * `docker-compose.yml` -- it is YAML, not a shell program, and it
+        carries the product's own interpolation (`DEPLOYED_COMMIT=${PUBLISH_
+        COMMIT:-}`), which the shell rules would judge as a stamp
+        assignment. Reading it as shell would flag the product itself;
+      * the Dockerfiles -- a `RUN` line is an image build instruction, not
+        a deploy path of this repository;
+      * the CI workflows -- this repository's CI runs the tests; it does
+        not deploy.
+
+    A file under `ops/scripts/` that is NOT shell would be read as shell.
+    That is the SAFE direction: a rule that misses a file cannot see what
+    is in it, and the false-positive measurement over the pristine tree
+    (0 over every scanned line) is what keeps the direction honest.
+
+    Killing mutation: go back to the `*.sh` glob (and drop the cron file),
+    and the panel's mutant N3 -- a second implementation in
+    `ops/scripts/publish_commit` -- goes GREEN again, and
+    test_a_file_without_a_shell_extension_is_a_deploy_source fails.
+    """
+    base = Path(root) if root is not None else REPO_ROOT
+    for dirpath, dirnames, filenames in os.walk(base):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
-        for name in filenames:
-            if name.endswith(".sh"):
-                yield Path(dirpath) / name
+        for name in sorted(filenames):
+            path = Path(dirpath) / name
+            rel = path.relative_to(base).as_posix()
+            if name.endswith(".sh") or rel.startswith(OPS_SCRIPTS_DIR + "/"):
+                yield path
 
 
 def _executable_lines(path: Path):
@@ -254,14 +414,30 @@ def _executable_lines(path: Path):
     return out
 
 
-def _bash_blocks_of(path):
-    """The FENCED BASH blocks of one markdown file, as lists of executable
+def _fence_language(fence_line):
+    """The language of a markdown fence line: "```bash" -> "bash"."""
+    body = fence_line.strip()[3:].strip()
+    return body.split()[0].lower() if body else ""
+
+
+def _shell_blocks_of(path):
+    """The FENCED SHELL blocks of one markdown file, as lists of executable
     lines.
 
-    Only the fenced bash blocks are scanned. The PROSE around them talks
-    about the stamp (`DEPLOYED_COMMIT=${PUBLISH_COMMIT:-}`, "with
-    `DEPLOYED_COMMIT=old` sitting in `.env`") and is not code that can run;
-    scanning prose would flag the documentation of the very rule.
+    Only the fences whose language is in `SHELL_FENCE_LANGUAGES` are
+    scanned. The PROSE around them talks about the stamp
+    (`DEPLOYED_COMMIT=${PUBLISH_COMMIT:-}`, "with `DEPLOYED_COMMIT=old`
+    sitting in `.env`") and is not code that can run; scanning prose would
+    flag the documentation of the very rule.
+
+    MEASURED 2026-12-04 (round-5 panel): the guard read only the ```bash
+    fences, so the panel's mutant N11 -- a documented deploy block re-fenced
+    as ```sh -- was invisible to the WHOLE suite: the nine-suite run stayed
+    at 310 passed.
+
+    Killing mutation: read only the ```bash fences again, and the panel's
+    mutant N11 goes GREEN again, and test_a_sh_fenced_block_is_scanned
+    fails.
     """
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -275,7 +451,7 @@ def _bash_blocks_of(path):
             if current is not None:
                 blocks.append(current)
                 current = None
-            elif stripped == "```bash":
+            elif _fence_language(stripped) in SHELL_FENCE_LANGUAGES:
                 current = []
             continue
         if current is None:
@@ -288,8 +464,8 @@ def _bash_blocks_of(path):
     return blocks
 
 
-def _agents_bash_blocks():
-    """The FENCED BASH blocks of AGENTS.md, as lists of executable lines.
+def _agents_shell_blocks():
+    """The FENCED SHELL blocks of AGENTS.md, as lists of executable lines.
 
     The manual deploy block is a DEPLOY PATH -- the maintainer has no SSH
     and pastes it into the Elestio web terminal -- so the rules that protect
@@ -300,7 +476,7 @@ def _agents_bash_blocks():
     nine-suite run (283 passed), because the guard scanned only `*.sh`
     files. This function is what makes AGENTS.md visible to it.
     """
-    return _bash_blocks_of(REPO_ROOT / AGENTS_MD)
+    return _shell_blocks_of(REPO_ROOT / AGENTS_MD)
 
 
 def _other_markdown_files():
@@ -321,33 +497,45 @@ def _other_markdown_files():
 def _deploy_sources():
     """Every (label, lines, is_script) a deploy path can live in.
 
-    A deploy path is either a shell script, or one of the fenced bash blocks
-    of a markdown file that DOCUMENTS one.
+    A deploy path is a SHELL SOURCE: a shell script, a file under
+    `ops/scripts/` whatever it is called, the cron file, or one of the
+    fenced SHELL blocks of a markdown file that DOCUMENTS one. The scope is
+    spelled out in `_deploy_source_files` and `SHELL_FENCE_LANGUAGES`.
 
     MEASURED 2026-12-04 (round-4 panel): the guard scanned only the shell
     scripts and the bash blocks of AGENTS.md, so README.md and ops/README.md
     -- documented deploy paths of this repository -- were invisible to it,
     and the panel's mutant M10 (a stamp assignment added to README.md's
     deploy block) SURVIVED the whole nine-suite run at 293 passed.
+
+    MEASURED 2026-12-04 (round-5 panel): the scope was shaped by the `.sh`
+    EXTENSION and the fences were shaped by the word `bash`, so a deploy
+    path in a file with no extension (the panel's N3) and a deploy block
+    fenced ```sh (the panel's N11) were both invisible to the whole suite.
     """
-    for path in _shell_scripts():
+    for path in _deploy_source_files():
         yield (
             path.relative_to(REPO_ROOT).as_posix(),
             _executable_lines(path),
             True,
         )
+    # The cron file is read BY NAME, so that the observability analysis can
+    # attribute it to this file. It has NO extension, and it holds shell
+    # commands: it is a deploy source the extension-shaped scope could not
+    # see (the round-5 panel's N3).
+    yield (CRONTAB, _executable_lines(CRONTAB_PATH), True)
     # The documented deploy docs are read BY NAME, so that the observability
     # analysis can attribute them to this file.
-    for index, block in enumerate(_bash_blocks_of(REPO_ROOT / AGENTS_MD)):
-        yield f"{AGENTS_MD} (bash block {index + 1})", block, False
-    for index, block in enumerate(_bash_blocks_of(REPO_ROOT / README_MD)):
-        yield f"{README_MD} (bash block {index + 1})", block, False
-    for index, block in enumerate(_bash_blocks_of(REPO_ROOT / OPS_README_MD)):
-        yield f"{OPS_README_MD} (bash block {index + 1})", block, False
+    for index, block in enumerate(_shell_blocks_of(REPO_ROOT / AGENTS_MD)):
+        yield f"{AGENTS_MD} (shell block {index + 1})", block, False
+    for index, block in enumerate(_shell_blocks_of(REPO_ROOT / README_MD)):
+        yield f"{README_MD} (shell block {index + 1})", block, False
+    for index, block in enumerate(_shell_blocks_of(REPO_ROOT / OPS_README_MD)):
+        yield f"{OPS_README_MD} (shell block {index + 1})", block, False
     for path in _other_markdown_files():
         rel = path.relative_to(REPO_ROOT).as_posix()
-        for index, block in enumerate(_bash_blocks_of(path)):
-            yield f"{rel} (bash block {index + 1})", block, False
+        for index, block in enumerate(_shell_blocks_of(path)):
+            yield f"{rel} (shell block {index + 1})", block, False
 
 
 # A redirection that is NOT an error redirection: `2>/dev/null`, `2>&1` and
@@ -446,7 +634,57 @@ _COMMIT_SHAPED_GIT_RE = re.compile(
 _COMMIT_SHAPED_JSON_RE = re.compile(
     r"['\"]sha['\"]\s*:"                            # a JSON object with "sha"
     r"|(?<![\w.])\.sha\b"                           # a dotted JSON member
-    r"|/commits/[A-Za-z0-9._~:@/-]+"                # the commits API
+)
+
+# A git-host API PATH that hands out a commit id.
+#
+# MEASURED 2026-12-04 (round-5 panel): the rule that replaced the literal
+# guard named THREE shapes -- a git pretty format, a JSON member named
+# `sha`, and the COMMITS API path -- so a commit read out of the BRANCHES
+# API and parsed with grep was invisible to the whole suite: the panel's
+# mutant N14 left the nine-suite run at 310 passed. The endpoints below are
+# the ones whose answer IS a commit id:
+#   * /commits/<ref>      the commit at a ref;
+#   * /branches/<ref>     the tip commit of a branch;
+#   * /git/ref/<ref>      the object a ref points at (the git database);
+#   * /git/refs           every ref, with the object each one points at;
+#   * /refs/heads/<ref>   a raw ref path.
+# The PARSER no longer decides whether the commit is seen: the PATH does.
+#
+# What is deliberately NOT in the set, and why: `/tags/` -- a TAG is not a
+# commit. A tag is named by its own name, and the commit behind it is
+# fetched by name.
+#
+# Killing mutation: drop the branches/git-ref paths, and the panel's mutant
+# N14 goes GREEN again, and
+# test_a_commit_read_from_the_branches_api_is_caught fails.
+_COMMIT_SHAPED_API_RE = re.compile(
+    r"/commits/[A-Za-z0-9._~:@/-]+"
+    r"|/branches/[A-Za-z0-9._~:@/-]+"
+    r"|/git/refs?(?:/[A-Za-z0-9._~:@/-]+)*"
+    r"|/refs/heads/[A-Za-z0-9._~:@/-]+"
+)
+
+# The shape of a git OBJECT ID itself: forty hexadecimal characters.
+#
+# MEASURED 2026-12-04 (round-5 panel): the commit-shaped rule knew the shape
+# of the value only when the PARSER was jq (`jq -r .sha`). The same commit
+# read with grep (`grep -oE '[0-9a-f]{40}'`) was invisible. This shape is
+# parser-independent: a value that NAMES a forty-hex object id, or a
+# pattern that EXTRACTS one, carries a git object id.
+#
+# MEASURED 2026-12-04 (false positives over every scanned line of the
+# pristine tree): 0. A checksum is NOT this shape -- sha256 is 64
+# characters, md5 is 32, and a digest is written `name@sha256:...` -- and a
+# forty-hex run INSIDE a longer hex run is not matched either, so a
+# sha256sum line never matches.
+#
+# Killing mutation: drop this shape, and a commit read with
+# `grep -oE '[0-9a-f]{40}'` goes GREEN again.
+_COMMIT_SHAPED_HEX_RE = re.compile(
+    r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{40}(?![0-9A-Fa-f])"
+    r"|\[0-9a-f\]\{?40\}?"
+    r"|\[0-9A-F\]\{?40\}?"
 )
 
 # Git's OWN INTERNALS. A commit can be obtained from `.git/HEAD` without
@@ -621,7 +859,11 @@ def _is_commit_shaped(value):
     """True when the value carries a commit id that git did not validate."""
     if "git" in value and _COMMIT_SHAPED_GIT_RE.search(value):
         return True
-    return bool(_COMMIT_SHAPED_JSON_RE.search(value))
+    if _COMMIT_SHAPED_JSON_RE.search(value):
+        return True
+    if _COMMIT_SHAPED_API_RE.search(value):
+        return True
+    return bool(_COMMIT_SHAPED_HEX_RE.search(value))
 
 
 def _commit_shaped_offender(line):
@@ -704,6 +946,96 @@ def _export_offender(rel, lines):
     return None
 
 
+# A `set` line, and the errexit state it turns on or off.
+#
+# MEASURED 2026-12-04: `set -euo pipefail` is the form
+# ops/scripts/publish_deployed_commit.sh uses, so a rule that only knew the
+# exact text `set -e` would read that line as "errexit not set at all".
+_SET_LINE_RE = re.compile(r"^\s*set\s+([+-])([A-Za-z]+)(.*)$")
+
+
+def _errexit_change(line):
+    """True (errexit ON), False (errexit OFF) or None (not about errexit).
+
+    `set -e`, `set -euo pipefail` and `set -o errexit` turn errexit ON;
+    `set +e`, `set +eo pipefail` and `set +o errexit` turn it OFF.
+    """
+    match = _SET_LINE_RE.match(line)
+    if not match:
+        return None
+    sign, flags, rest = match.group(1), match.group(2), match.group(3).strip()
+    if rest == "errexit" or rest.startswith("errexit "):
+        return sign == "-"
+    if "e" in flags:
+        return sign == "-"
+    return None
+
+
+def _errexit_at(lines, index):
+    """The errexit state in effect at lines[index] (None when it is not set).
+
+    The state is the one the NEAREST preceding `set` line left behind.
+    """
+    for position in range(index - 1, -1, -1):
+        state = _errexit_change(lines[position])
+        if state is not None:
+            return state
+    return None
+
+
+def _stamp_step_index(lines):
+    """The index of the line that takes the stamp, or None.
+
+    COMMENTS are skipped: ops/scripts/publish_deployed_commit.sh documents
+    the product's shape in a comment before it uses it, and a comment is not
+    a step.
+    """
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            continue
+        if STAMP_SCRIPT in stripped and "--print" in stripped:
+            return index
+    return None
+
+
+def _stamp_refusal_offender(rel, lines):
+    """Why a refused stamp cannot stop this deploy path, or None.
+
+    A refused stamp must ABORT the deploy path that takes it: that is the
+    invariant the behavioural tests drive for update.sh and for the AGENTS.md
+    manual block. The exit status of the stamp step can be swallowed in two
+    ways:
+
+      * IN the line -- `export X=$(cmd)` masks it (`_masks_the_exit_status`),
+        and a `|| true` after it swallows it (the value then stops being the
+        one implementation's output, which the hand-over rule catches);
+      * AROUND it -- `set +e` turns errexit off for the stamp step, so the
+        refusal no longer stops the deploy.
+
+    The ONE exception is the one-click installer (deploy.sh): a fresh box
+    must not be killed by a stamp refusal. See INSTALLER_SH.
+
+    MEASURED 2026-12-04: 0 offenders over every scanned source of the
+    pristine tree with the installer exempted, and the neutralising shape is
+    caught in update.sh and in the AGENTS.md manual block.
+
+    Killing mutation: accept the neutralising shape everywhere (or exempt
+    every file), and the mutants AC and AD go GREEN again.
+    """
+    if rel == INSTALLER_SH:
+        return None
+    index = _stamp_step_index(lines)
+    if index is None:
+        return None
+    if _errexit_at(lines, index) is False:
+        return (
+            "the stamp step runs with errexit OFF (`set +e`), so a refused "
+            "stamp would not stop the deploy"
+        )
+    return None
+
+
 def _file_offenders(rel, lines):
     """Every (line, reason) in this file that breaks the rules.
 
@@ -730,6 +1062,12 @@ def _file_offenders(rel, lines):
         reason = _commit_shaped_offender(line)
         if reason:
             offenders.append((line, reason))
+    # The FILE-level rule: the stamp step of a deploy path that must abort
+    # on a refused stamp.
+    reason = _stamp_refusal_offender(rel, lines)
+    if reason:
+        index = _stamp_step_index(lines)
+        offenders.append((lines[index] if index is not None else "", reason))
     return offenders
 
 
@@ -834,6 +1172,15 @@ _VALUE_FORMS = (
      "/main | grep -oE '[0-9a-f]{40}' | head -1)"),
     ("a digest of a file, not a commit",
      "$(sha256sum package.tar.gz | cut -d' ' -f1)"),
+    # --- the shapes the round-5 panel's N14 took, added 2026-12-04 ---
+    ("the public repository's branches API, by grep",
+     "$(curl -s https://api.github.com/repos/DiverseInc/DepthSight/branches"
+     "/main | grep -oE '[0-9a-f]{40}' | head -1)"),
+    ("the public repository's git database API",
+     "$(curl -s https://api.github.com/repos/DiverseInc/DepthSight/git/ref"
+     "/heads/main | jq -r .object.sha)"),
+    ("a literal commit id",
+     "$(echo 6fb6202d1f0b6c9d4f2c8b0a7e3d5c9f1b2a4e6d)"),
 )
 
 _SUFFIXES = (
@@ -1004,8 +1351,8 @@ def _stamp_step(lines):
 
 
 def _manual_deploy_block():
-    """The fenced bash block of AGENTS.md that takes the stamp."""
-    for block in _agents_bash_blocks():
+    """The fenced shell block of AGENTS.md that takes the stamp."""
+    for block in _agents_shell_blocks():
         step, _nxt = _stamp_step(block)
         if step:
             return block
@@ -1718,7 +2065,7 @@ class TestTheDocumentedDeployPathsAreScanned:
             "DEPLOYED_COMMIT=$(cat /tmp/not-the-stamp)",
             "docker compose up -d --build",
         ]
-        label = f"{README_MD} (bash block 1)"
+        label = f"{README_MD} (shell block 1)"
         assert _file_offenders(label, lines), (
             "a stamp assignment in a documented deploy block must be caught: "
             "the stamp lives in exactly one place"
@@ -1963,4 +2310,305 @@ class TestTheStampStepFailsFast:
         ), (
             "the manual deploy block does not fail fast before the stamp "
             f"step: {before}. A refused stamp would not stop it."
+        )
+
+
+# --------------------------------------------------------------------------
+# ROUND 6: the three findings the round-5 panel measured as SURVIVING.
+# --------------------------------------------------------------------------
+class TestTheDeploySourceScope:
+    """A deploy path can live in a file with NO shell extension.
+
+    MEASURED 2026-12-04 (round-5 panel): the guard collected its deploy
+    sources with a `*.sh` glob, so the panel's mutant N3 -- a second
+    implementation in `ops/scripts/publish_commit`, a file with no `.sh`
+    extension -- was invisible to the WHOLE suite: the nine-suite run stayed
+    at 310 passed.
+    """
+
+    def test_a_file_without_a_shell_extension_is_a_deploy_source(self, tmp_path):
+        """The scope is EXPLICIT, not shaped by the extension."""
+        scripts = tmp_path / "ops" / "scripts"
+        scripts.mkdir(parents=True)
+        mutant = scripts / "publish_commit"
+        mutant.write_text(
+            "#!/bin/bash\n"
+            "SHA=$(curl -s https://api.github.com/repos/O/R/branches/main"
+            " | grep -oE '[0-9a-f]{40}' | head -1)\n",
+            encoding="utf-8",
+        )
+        found = {
+            path.relative_to(tmp_path).as_posix()
+            for path in _deploy_source_files(tmp_path)
+        }
+        assert "ops/scripts/publish_commit" in found, (
+            "a deploy path in a file with no .sh extension is invisible to the "
+            f"guard: {sorted(found)}"
+        )
+        offenders = _file_offenders(
+            "ops/scripts/publish_commit", _executable_lines(mutant)
+        )
+        assert offenders, (
+            "a second implementation in a file with no .sh extension must be "
+            "caught: the scope sees the file, so the rules must judge it"
+        )
+
+    def test_the_crontab_is_a_deploy_source(self):
+        """The cron file holds shell commands and has NO extension."""
+        labels = {label for label, _lines, _is_script in _deploy_sources()}
+        assert CRONTAB in labels, (
+            f"{CRONTAB} is not scanned as a deploy source: {sorted(labels)}"
+        )
+
+    def test_a_second_implementation_in_the_crontab_is_caught(self):
+        """The round-5 panel's N3, in miniature."""
+        offenders = _file_offenders(
+            CRONTAB,
+            ["*/5 * * * * DEPLOYED_COMMIT=$(cat /tmp/not-the-stamp)"],
+        )
+        assert offenders, (
+            "a second implementation in the cron file must be caught: the "
+            "cron file is a deploy source like any other"
+        )
+
+
+class TestTheFenceLanguages:
+    """A deploy block fenced ```sh is a deploy block.
+
+    MEASURED 2026-12-04 (round-5 panel): the guard read only the ```bash
+    fences, so the panel's mutant N11 -- README.md's documented deploy
+    block, re-fenced as ```sh -- was invisible to the WHOLE suite: the
+    nine-suite run stayed at 310 passed.
+    """
+
+    def test_a_sh_fenced_block_is_scanned(self, tmp_path):
+        """The same rules apply to a ```sh block."""
+        doc = tmp_path / "README.md"
+        doc.write_text(
+            "```sh\n"
+            "cp .env.example .env\n"
+            "DEPLOYED_COMMIT=$(cat /tmp/not-the-stamp)\n"
+            "docker compose up -d --build\n"
+            "```\n",
+            encoding="utf-8",
+        )
+        blocks = _shell_blocks_of(doc)
+        assert blocks, (
+            "a ```sh block is not read as a shell block, so a deploy path "
+            "fenced ```sh is invisible to the whole guard"
+        )
+        offenders = _file_offenders(f"{README_MD} (shell block 1)", blocks[0])
+        assert offenders, (
+            "a deploy block fenced ```sh must be scanned with the same rules "
+            "as a ```bash block"
+        )
+
+    def test_the_shell_fences_are_the_named_set(self):
+        """The set is named, so a change to it is a change to the guard."""
+        assert set(SHELL_FENCE_LANGUAGES) == {"bash", "sh", "shell"}, (
+            "the shell fence set changed: " f"{sorted(SHELL_FENCE_LANGUAGES)}. "
+            "A fence that is not shell must still be ignored, and a fence "
+            "that IS shell must be read."
+        )
+
+    def test_a_fence_that_is_not_shell_is_still_ignored(self, tmp_path):
+        """A non-shell fence is not a deploy path."""
+        for language in ("json", "yaml", "python", "text", "mermaid", ""):
+            doc = tmp_path / "README.md"
+            doc.write_text(
+                f"```{language}\n"
+                "DEPLOYED_COMMIT=$(cat /tmp/not-the-stamp)\n"
+                "```\n",
+                encoding="utf-8",
+            )
+            assert not _shell_blocks_of(doc), (
+                f"a ```{language} fence is not shell and must be ignored"
+            )
+
+
+class TestTheCommitShapedRuleIsParserIndependent:
+    """A commit read out of a git-host API is caught whatever the parser.
+
+    MEASURED 2026-12-04 (round-5 panel): the commit-shaped rule named three
+    shapes -- a git pretty format, a JSON member named `sha`, and the
+    COMMITS API path -- so a commit read from the BRANCHES API and parsed
+    with grep was invisible to the whole suite: the nine-suite run stayed at
+    310 passed.
+    """
+
+    def test_a_commit_read_from_the_branches_api_is_caught(self):
+        """The round-5 panel's N14."""
+        for line in (
+            "SHA=$(curl -s https://api.github.com/repos/DiverseInc/DepthSight"
+            "/branches/main | grep -oE '[0-9a-f]{40}' | head -1)",
+            "SHA=$(curl -s https://api.github.com/repos/DiverseInc/DepthSight"
+            "/git/ref/heads/main | jq -r .object.sha)",
+            "SHA=$(curl -s https://api.github.com/repos/DiverseInc/DepthSight"
+            "/git/refs | grep -oE '[0-9a-f]{40}')",
+            "SHA=$(curl -s https://github.com/DiverseInc/DepthSight.git/info"
+            "/refs?service=git-upload-pack | grep -oE '[0-9a-f]{40}')",
+        ):
+            assert _commit_shaped_offender(line), (
+                "a commit read out of a git-host API must be caught whatever "
+                f"the parser is: {line!r}"
+            )
+
+    def test_a_literal_commit_id_is_caught(self):
+        """The object id is the same shape whoever parsed it."""
+        assert _commit_shaped_offender(
+            "SHA=6fb6202d1f0b6c9d4f2c8b0a7e3d5c9f1b2a4e6d"
+        ), (
+            "a literal forty-hex object id IS a commit id and must be caught"
+        )
+
+    def test_the_shape_is_caught_in_both_placements(self):
+        """Before the export AND after it.
+
+        The point of the two placements: the shape must be caught by the
+        COMMIT-SHAPED rule itself, and not by an unrelated adjacency rule
+        (the export rule fires when the line between the assignment and the
+        export is not the export). The panel measured a mutant that was
+        caught only by such an adjacency rule, which left the shape itself
+        unguarded.
+        """
+        shape = (
+            "SHA=$(curl -s https://api.github.com/repos/DiverseInc/DepthSight"
+            "/branches/main | grep -oE '[0-9a-f]{40}' | head -1)"
+        )
+        stamp = "PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh --print)"
+        for label, lines in (
+            ("before the export", [shape, stamp, "export PUBLISH_COMMIT"]),
+            ("after the export", [stamp, "export PUBLISH_COMMIT", shape]),
+        ):
+            assert _commit_shaped_offender(shape), (
+                f"the commit-shaped rule itself must catch the shape {label} "
+                "the export"
+            )
+            assert not _export_offender(UPDATE_SH, lines), (
+                f"the export rule must not be what catches the shape {label} "
+                "the export: an adjacency rule would leave the shape "
+                "unguarded"
+            )
+            assert _file_offenders(UPDATE_SH, lines), (
+                f"the shape {label} the export must be caught"
+            )
+
+    def test_the_new_shapes_are_not_a_checksum(self):
+        """A checksum is not a commit id, and the rule must stay narrow."""
+        for line in (
+            "CHECKSUM=$(sha256sum package.tar.gz | cut -d' ' -f1)",
+            "DIGEST=$(md5sum app.py | cut -d' ' -f1)",
+            "SHA1=$(sha1sum app.py | cut -d' ' -f1)",
+            'IMAGE="depthsight/api@sha256:9f2c1d0b3a4e5f60718293a4b5c6d7e8f"',
+            "VERSION=1.2.3",
+            "RELEASE=v2026.12.04",
+            "TAG=$(git describe --tags --abbrev=0)",
+        ):
+            assert not _commit_shaped_offender(line), (
+                "the commit-shaped rule must not trip on a legitimate digest, "
+                f"a version, a release id or a tag: {line!r}"
+            )
+
+
+class TestTheStampRefusalMustAbortTheDeploy:
+    """A refused stamp must stop the deploy path that takes it.
+
+    OWNER'S DECISION 2026-12-04 ("Yes, red badge"), and the contract of the
+    one-click installer: the deploy paths that MUST abort are update.sh and
+    the AGENTS.md manual block; the installer (deploy.sh) must NOT be killed
+    by a stamp refusal, because a fresh box would be left with no product
+    at all.
+
+    The distinction is the POINT, so it is pinned in BOTH directions.
+    """
+
+    # The shape the one-click installer uses (MEASURED 2026-12-04 at
+    # deploy.sh:305-307 in the tree the product owner is building).
+    INSTALLER_SHAPE = [
+        "set +e",
+        "PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh --print)",
+        "export PUBLISH_COMMIT",
+        "set -e",
+    ]
+
+    def test_the_installer_shape_is_allowed(self):
+        """A fresh box must not be killed by a stamp refusal."""
+        offenders = _file_offenders(INSTALLER_SH, self.INSTALLER_SHAPE)
+        assert not offenders, (
+            "the one-click installer's shape must be allowed -- a fresh box "
+            "must not be killed by a stamp refusal: " f"{offenders}"
+        )
+
+    def test_the_same_shape_is_an_offender_in_update_sh(self):
+        """The same shape in a deploy that MUST abort."""
+        offenders = _file_offenders(UPDATE_SH, self.INSTALLER_SHAPE)
+        assert offenders, (
+            "the same shape in update.sh must be caught: a refused stamp has "
+            "to stop the deploy"
+        )
+
+    def test_the_same_shape_is_an_offender_in_the_manual_block(self):
+        """And in the manual block the owner pastes into the terminal."""
+        block = f"{AGENTS_MD} (shell block 1)"
+        offenders = _file_offenders(block, self.INSTALLER_SHAPE)
+        assert offenders, (
+            "the same shape in the AGENTS.md manual block must be caught: a "
+            "refused stamp has to stop the deploy"
+        )
+
+    def test_the_installer_is_a_deploy_source(self):
+        """The installer is a deploy path, so the rules police it.
+
+        MEASURED 2026-12-04: the scope walks every `*.sh` file, so
+        deploy.sh was always in it -- this test pins that, because the
+        installer now TAKES the stamp and is one of the paths the invariant
+        covers.
+        """
+        labels = {label for label, _lines, _is_script in _deploy_sources()}
+        assert INSTALLER_SH in labels, (
+            f"{INSTALLER_SH} is not scanned as a deploy source: "
+            f"{sorted(labels)}"
+        )
+
+    def test_the_products_own_deploy_paths_are_not_offenders(self):
+        """The three paths that take the stamp, as they are today."""
+        stamp = "PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh --print)"
+        for label, lines in (
+            (UPDATE_SH, ["set -e", stamp, "export PUBLISH_COMMIT"]),
+            (f"{AGENTS_MD} (shell block 1)", ["set -e", stamp, "export PUBLISH_COMMIT"]),
+            (PUBLISH_SCRIPT, [
+                "set -euo pipefail",
+                "COMMIT=$(bash ops/scripts/record_deployed_commit.sh --print)",
+                'export PUBLISH_COMMIT="$COMMIT"',
+            ]),
+        ):
+            offenders = _file_offenders(label, lines)
+            assert not offenders, (
+                f"the product's own deploy path {label} is flagged: "
+                f"{offenders}. A refused stamp must stop these paths."
+            )
+
+
+class TestTheWidenedScopeStillTripsOnNothing:
+    """The widened scope must not make the guard noisy.
+
+    MEASURED 2026-12-04: 0 false positives over every scanned line of the
+    pristine tree -- the shell scripts, the files under `ops/scripts/`, the
+    cron file, and the shell fences of every markdown file.
+    """
+
+    def test_no_rule_trips_on_the_pristine_tree(self):
+        offenders = []
+        checked = 0
+        for label, lines, _is_script in _deploy_sources():
+            for line, reason in _file_offenders(label, lines):
+                offenders.append((label, line, reason))
+            checked += len(lines)
+        assert not offenders, (
+            f"the rules trip on {len(offenders)} of the {checked} scanned "
+            f"lines: {offenders}. The widened scope must stay quiet."
+        )
+        assert checked > 1000, (
+            f"the scan covers only {checked} lines; the measurement is too "
+            "small to mean anything"
         )

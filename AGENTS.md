@@ -115,35 +115,51 @@ docker compose exec -T api printenv DEPLOYED_COMMIT || echo "STAMP NOT READABLE 
   `https://github.com/DiverseInc/DepthSight.git` (`deploy.sh:98`) into
   `/opt/depthsight` and refuses to go on if the checkout is not this fork
   (`deploy.sh:114-118`, `deploy.sh:136-140`), so a fresh install gets THIS
-  repository's code and not upstream's. MEASURED 2026-12-04: the bullet
-  that used to say it clones `DepthSight-Pro/DepthSight` was FALSE, and a
-  false bullet about which repository a path deploys is a false bullet about
-  which paths have to export the stamp.
+  repository's code and not upstream's. BOTH of those checks are in the
+  CLONE branch: the "Detected local project files" branch
+  (`deploy.sh:89-91`) takes the checkout it finds and checks no origin at
+  all. MEASURED 2026-12-04: the bullet that used to say it clones
+  `DepthSight-Pro/DepthSight` was FALSE, and a false bullet about which
+  repository a path deploys is a false bullet about which paths have to
+  export the stamp.
   So the paths that deploy this repository are: the Elestio CI/CD pipeline
   (the post-deploy hook), the MANUAL sequence above, `update.sh` (which the
   installer's cron runs), `deploy.sh`'s own first install, and the two
   DOCUMENTED host commands that deploy this repository by hand (README.md's
   "Manual / Local Docker" block and ops/README.md's ops sidecar deploy).
-  Three of them EXPORT the stamp and three publish NO commit:
+  Four of them EXPORT the stamp and two publish NO commit:
   - EXPORTS it, so the api publishes the commit: the Elestio CI/CD pipeline
     (the post-deploy hook, `ops/scripts/publish_deployed_commit.sh`), the
-    MANUAL sequence above, and `update.sh`. README.md's "Manual Update via
+    MANUAL sequence above, `update.sh`, and `deploy.sh`'s own first install
+    (the stamp step at `deploy.sh:306-307`, before the compose calls at
+    `deploy.sh:321` and `deploy.sh:324`). README.md's "Manual Update via
     CLI" block (`sudo bash /opt/depthsight/update.sh`, README.md:237-238)
     runs `update.sh`, so it is that SAME path and not a seventh one;
-  - publishes NO commit: `deploy.sh`'s own first install (the compose call
-    at `deploy.sh:270`), README.md's "Manual / Local Docker" block (`cp
+  - publishes NO commit: README.md's "Manual / Local Docker" block (`cp
     .env.example .env` then `docker compose up -d --build`,
     README.md:243-246), and ops/README.md's ops sidecar deploy (`docker
     compose build ops` then `docker compose up -d ops`,
-    ops/README.md:19-23). None of the three exports `PUBLISH_COMMIT`, so
+    ops/README.md:19-23). Neither of the two exports `PUBLISH_COMMIT`, so
     compose resolves `DEPLOYED_COMMIT=${PUBLISH_COMMIT:-}` to the empty
     string and the api publishes NO commit -- no commit rather than a wrong
-    commit. `deploy.sh`'s first install is NOT excluded because the checkout
-    does not exist yet: it clones the repository at `deploy.sh:123` and runs
-    compose at `deploy.sh:270`, so the checkout DOES exist -- a fresh clone
-    of `main` whose only addition is the gitignored `.env` -- and the stamp
-    script would have accepted it. That path simply never asks for the
-    stamp.
+    commit.
+  - `deploy.sh`'s first install takes the stamp through the ONE
+    implementation, and a REFUSED stamp does NOT stop the install: the
+    installer is the product and the commit is metadata, and the stamp
+    script refuses for reasons that have nothing to do with the origin (a
+    directory that is not a git checkout, a checkout with local changes, a
+    commit that is not published on main, a remote it cannot reach).
+    Stopping the install there would leave a fresh box with NO product at
+    all. The refusal is printed loudly by the stamp script and by the
+    installer, `PUBLISH_COMMIT` stays EMPTY, and the api publishes NO
+    commit -- no commit rather than a wrong commit. The install's own
+    STATUS is not a success, though: OWNER'S DECISION, 2026-12-04 ("Yes,
+    red badge") -- a deploy that finishes without publishing the commit
+    must not report success -- so an install that did not publish the
+    commit ends with a non-zero exit status and no SUCCESS banner
+    (`deploy.sh:346-361`), the same way the CI/CD pipeline's post-deploy
+    hook reports FAILED. The site is up either way: the containers are
+    started before that status is decided.
   A host deployed from this repository runs THIS repository's `update.sh`,
   whose stamp refuses unless the DECLARED origin is this repository's
   public one (`ops/scripts/record_deployed_commit.sh:156-212`).
@@ -200,9 +216,9 @@ docker compose exec -T api printenv DEPLOYED_COMMIT || echo "STAMP NOT READABLE 
   are rebuilt from that same commit. Rebuilding everything is slower; a
   deployment on two commits is a broken promise.
 - **`caddy` is ALWAYS restarted.** `caddy.config` is bind-mounted
-  (`docker-compose.yml:283`), and caddy reads its Caddyfile only at startup,
+  (`docker-compose.yml:312`), and caddy reads its Caddyfile only at startup,
   so `docker compose up -d` does not activate a changed route. `frontend/` is
-  bind-mounted too (`docker-compose.yml:289`), so `welcome.html` goes live the
+  bind-mounted too (`docker-compose.yml:318`), so `welcome.html` goes live the
   moment the pull lands. Without the restart the site advertises the source
   offer while `/source` still falls through to the app shell. It is restarted
   LAST on purpose: the route appears at the same moment the published commit
@@ -236,12 +252,30 @@ deploy has to publish the commit itself. The pipeline runs this as its
 **post-deploy hook**:
 
 ```bash
-cd /opt/app/depthsight && bash ops/scripts/publish_deployed_commit.sh; exit 0
+cd /opt/app/depthsight && bash ops/scripts/publish_deployed_commit.sh
 ```
 
-- **The hook must never fail the deploy.** That is what the `; exit 0` is
-  for: a stamp that cannot be published is a metadata problem, and the site
-  must not go down for it. The refusal stays visible in the build log.
+- **The hook does not mask its failure: the pipeline reports FAILED when the
+  running build names no commit.** OWNER'S DECISION, 2026-12-04 ("Yes, red
+  badge"): a deploy that finishes without publishing the commit must not
+  report success, so the hook command has NO `; exit 0` -- a refused stamp,
+  or a running api that does not carry the commit, makes the post-deploy
+  command exit non-zero and the build report FAILED. **This does not take
+  the site down:** the deploy has ALREADY COMPLETED by the time the
+  post-deploy command runs -- the containers are up and serving the new
+  build. With the stale-stamp path closed (no deploy path writes `.env`), a
+  failed stamp means the api publishes NO commit -- the truth -- and never a
+  commit it is not running. The failure was already loud in the build log
+  and the ops log; what was missing was the pipeline STATUS, and now the
+  status tells the truth as well. **THE RESIDUAL COST, STATED PLAINLY:** a
+  transient failure on the host (GitHub unreachable during the hook, for
+  example) turns the pipeline red on a healthy site. That is a true report
+  of a failed step, not a false alarm about the site. **NOT MEASURED on the
+  live host** (the FileBrowser channel is down): what Elestio does after a
+  failed post-deploy command is the EXPECTATION, and this repository's own
+  history of three UpdateBuilds lost to a hook that broke `.env` says that
+  a failing hook marks the BUILD failed and the deploy simply does not
+  complete.
 - **The hook never writes `.env`.** MEASURED on this host: Elestio OWNS
   `.env`, and when a lifecycle hook changes that file, Elestio takes its
   "Creating .env file" path and dies on its own `chmod -i` (GNU chmod:
