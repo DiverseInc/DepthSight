@@ -104,7 +104,16 @@ find . -type f -name "Caddyfile" -exec sed -i 's/\r$//' {} +
 #
 # `--print` asks that one implementation for the validated commit and writes
 # NOTHING, so no deploy path leaves a stamp in .env any more.
-export PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh --print)
+#
+# The assignment and the export are SEPARATE lines ON PURPOSE. MEASURED
+# 2026-12-04: `export X=$(cmd)` returns 0 whatever `cmd` returned, so under
+# `set -e` a REFUSED stamp would no longer stop this script -- the deploy
+# would carry on with an empty commit and report success. A plain
+# assignment does abort. The panel measured both shapes end to end: the
+# pre-PR script exited 1 and aborted the deploy, the one-line export exited
+# 0 and said "UPDATE COMPLETE!".
+PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh --print)
+export PUBLISH_COMMIT
 
 # 4. Rebuild and Restart
 echo -e "${BLUE}[*] Rebuilding and restarting containers (this may take a few minutes)...${NC}"
@@ -150,12 +159,13 @@ sleep 3
 echo -e "${BLUE}[*] Verifying the AGPL source offer is reachable...${NC}"
 PUBLIC_BASE_URL=""
 if [ -f .env ]; then
-    # `tr -d '\r'` is not optional here, and it matches the two sibling .env
-    # reads in this same script (the DEPLOYED_COMMIT read below) and the one in
-    # ops/scripts/smoke-test.sh: a .env may carry CRLF line endings, the stamp
-    # script preserves whatever endings a .env already has, and a trailing \r
-    # inside a URL breaks the request -- the offer would then be reported as
-    # a certificate failure when the certificate is fine.
+    # `tr -d '\r'` is not optional here: a .env may carry CRLF line endings,
+    # and a trailing \r inside a URL breaks the request -- the offer would
+    # then be reported as a certificate failure when the certificate is fine.
+    # MEASURED 2026-12-04: this is now the ONLY .env read in this script
+    # (the stamp comes from the exported PUBLISH_COMMIT, and the ops smoke
+    # test reads the stamp from its own environment), so there are no
+    # sibling reads left to match.
     PUBLIC_BASE_URL=$(grep -E '^PUBLIC_BASE_URL=' .env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\r' || true)
 fi
 PUBLIC_BASE_URL="${PUBLIC_BASE_URL:-https://depthsight.diverseinc.net}"

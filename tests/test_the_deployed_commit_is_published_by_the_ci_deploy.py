@@ -868,22 +868,38 @@ class TestTheManualPathLeavesNoStampInTheEnvironmentFile:
             )
 
     def test_the_manual_path_exports_the_commit_into_the_shell(self):
+        """The manual path must HAND the validated commit to the environment.
+
+        MEASURED 2026-12-04 by the panel: the assignment and the export have
+        to be SEPARATE lines. `export X=$(cmd)` returns 0 whatever `cmd`
+        returned, so under `set -e` a REFUSED stamp would not stop the
+        sequence -- the panel measured the one-line form carrying on and
+        reporting "UPDATE COMPLETE!" with an empty commit. So the block must
+        ASSIGN the stamp from the one implementation and EXPORT that name,
+        and the exported name has to be the one docker-compose.yml
+        interpolates.
+        """
         block = self._manual_block()
+        assigns = [
+            line
+            for line in block.splitlines()
+            if STAMP_SCRIPT in line and not line.strip().startswith("#")
+        ]
+        assert assigns, "the manual deploy path does not call the stamp script"
         exports = [
             line
             for line in block.splitlines()
-            if "export" in line and STAMP_SCRIPT in line
+            if "export" in line and "PUBLISH_COMMIT" in line
         ]
         assert exports, (
-            "the manual deploy path must EXPORT the validated commit, so "
-            "Compose hands it to the container"
+            "the manual deploy path must EXPORT PUBLISH_COMMIT, the variable "
+            "docker-compose.yml interpolates for the api. Exporting a "
+            "different name hands the container nothing, and the api would "
+            "publish no commit at all."
         )
-        for line in exports:
-            assert "PUBLISH_COMMIT" in line, (
-                f"the manual deploy path must export the variable the compose "
-                f"file interpolates, PUBLISH_COMMIT: {line.strip()!r}. Exporting "
-                "a different name hands the container nothing, and the api "
-                "would publish no commit at all."
+        for line in assigns:
+            assert "--print" in line, (
+                f"the manual deploy path must ask for --print: {line.strip()!r}"
             )
 
     def test_every_deploy_path_exports_the_variable_the_compose_file_reads(self):

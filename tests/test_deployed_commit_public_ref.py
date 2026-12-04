@@ -3,9 +3,10 @@
 
 WHAT THIS FILE PROVES
 ---------------------
-`ops/scripts/record_deployed_commit.sh` writes `DEPLOYED_COMMIT=<sha>` into
-`.env`, and that value is what the source offer publishes as "the source of
-the running build":
+`ops/scripts/record_deployed_commit.sh` validates the commit and hands it to
+the running service (every deploy path EXPORTS it, and the api publishes it
+as the `commit` field of `GET /api/v1/status`), and that value is what the
+source offer publishes as "the source of the running build":
   https://github.com/DiverseInc/DepthSight/archive/<commit>.tar.gz
 and `frontend/source.html` says the running service is deployed from the
 `main` branch of THAT repository.

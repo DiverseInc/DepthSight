@@ -569,14 +569,13 @@ class TestTheManualDeployActivatesTheStampAndTheRoute:
     2026-11-09), both of which made the AGPL offer point at the wrong thing.
 
     F1 -- the published commit could be STALE.
-      `docker-compose.yml` gives the `api` service `env_file: .env`, and a
-      container's environment is fixed when the container is CREATED. The
+      A container's environment is fixed when the container is CREATED. The
       manual deploy rebuilt and recreated only the services whose files
       changed, so on a BOT-ONLY deploy the `api` container kept publishing
       the PREVIOUS `DEPLOYED_COMMIT` while the `bot` already ran the new
       code -- and the archive the offer points at did not contain the running
       bot. The api service is therefore always RE-CREATED, so it picks up the
-      stamp that was just written.
+      stamp that was just exported into the environment.
 
     F2 -- the new `/source` route never activated.
       `caddy.config` is bind-mounted into the caddy container
@@ -655,8 +654,7 @@ class TestTheManualDeployActivatesTheStampAndTheRoute:
 # contain.
 #
 # F6 -- update.sh never re-created the api.
-#   `docker-compose.yml` gives the api service `env_file: .env`, and a
-#   container's environment is fixed when the container is CREATED. The
+#   A container's environment is fixed when the container is CREATED. The
 #   deploy script only did `docker compose up -d --build`, which does NOT
 #   re-create a container whose image id did not change -- so on a bot-only
 #   deploy (or a cached build) the api kept publishing the PREVIOUS commit

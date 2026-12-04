@@ -40,8 +40,34 @@ function, not a reimplementation").
 The structural assertions say the rule in one line -- the stamp comes from
 `${DEPLOYED_COMMIT:-}`, and no code line reads the stamp key out of a file
 -- but the LIVE run is what actually defends the behaviour.
+
+WHAT THE 13-ENGINE PANEL FOUND HERE (2026-12-04)
+-------------------------------------------------
+The panel returned DO NOT SHIP: all 9 casting engines failed this file, and
+it named two holes.
+
+* M7b SURVIVED. The structural rule keyed on the LITERAL string "ENV_FILE",
+  so a smoke test that read the stamp out of the MOUNTED PATH
+  (/opt/depthsight/.env) was invisible to it, and the nine-suite run stayed
+  GREEN (283 passed, 0 failed) with the defect silently reintroduced. The
+  rule is now keyed on ANY spelling of an environment file -- the ENV_FILE
+  variable, the DEPLOY_ENV_FILE knob, the literal mounted path, a relative
+  .env -- because the panel MEASURED that the sidecar's working directory is
+  `/` and the file is mounted read-only at /opt/depthsight/.env, and that a
+  RELATIVE .env grep therefore reads NOTHING at all (so the literal path is
+  the spelling that actually works in the container, and the faithful
+  mutation).
+
+* N4 (LOW, but real) had NO TEST AT ALL: the smoke test's LOUD-FAILURE
+  branch -- ops/scripts/smoke-test.sh:322-327 (a 404 -> `[FAIL]`, an empty
+  body -> `[FAIL]`) and the `exit "$FAIL"` at :338 -- was uncovered, while
+  the SKIP case was covered. A gate that fails silently is exactly what
+  this project is trying to prevent, so the loud-failure branch is now
+  driven against a stub GitHub that answers 404, and against one that
+  answers 200 with an EMPTY body.
 """
 
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -66,9 +92,52 @@ ARCHIVE_URL = "https://github.com/DiverseInc/DepthSight/archive/{commit}.tar.gz"
 # other tooling matches it, so it must not be reworded.
 SKIP_LINE = "  [ok] SKIP the source archive check: no DEPLOYED_COMMIT is stamped"
 
+# The spellings that name an ENVIRONMENT FILE.
+#
+# MEASURED 2026-12-04 by the 13-engine panel: the rule that used to key on
+# the literal string "ENV_FILE" did NOT see a smoke test that greps the
+# LITERAL MOUNTED PATH, and the nine-suite run stayed GREEN (283 passed,
+# 0 failed) with the defect reintroduced. So the rule is keyed on every
+# spelling a file can be named by:
+#
+#   ENV_FILE   -> $ENV_FILE and $DEPLOY_ENV_FILE (the script's own knob)
+#   ENV_PATH   -> a path variable
+#   DOTENV     -> $DOTENV
+#   .env       -> /opt/depthsight/.env (the mounted path) and a relative
+#                 .env
+ENV_FILE_SPELLINGS = ("ENV_FILE", "ENV_PATH", "DOTENV", ".env")
+
+# The spellings that name the STAMP. The api publishes DEPLOYED_COMMIT, so
+# that is the key a reading of the stamp has to mention; the others are the
+# names a script would give the value it read.
+STAMP_SPELLINGS = (
+    "DEPLOYED_COMMIT",
+    "STAMPED_COMMIT",
+    "STAMP_KEY",
+    "PUBLISH_COMMIT",
+    "DEPLOY_COMMIT",
+)
+
+# A line that RUNS a file: the POSIX `.` operator, `source`, or `eval`.
+# Sourcing the mounted .env would put its DEPLOYED_COMMIT into the script's
+# own environment -- the wrong stamp, through the right line.
+EXECUTES_A_FILE = re.compile(r"(?:^|[\s;&|()])(?:\.|source|eval)\s+[\"'$/~]")
+
+# An assignment, with an optional shell keyword in front of the name.
+ASSIGNMENT = re.compile(
+    r"^\s*(?:local|export|readonly|declare|typeset)?\s*"
+    r"(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*(?P<rhs>.*)$"
+)
+
+# A variable whose name says it holds a commit.
+STAMP_VARIABLE = re.compile(r"stamp|commit", re.IGNORECASE)
+
 # A stub curl: it answers from a table keyed by the URL, and it RECORDS
 # every request it was asked to make. `-o`/`-w` are understood so the real
 # script can be run against it unchanged.
+#
+# The archive answer is configurable ($STUB_ARCHIVE_CODE / $STUB_ARCHIVE_BODY)
+# so a test can make GitHub answer 404, or answer 200 with no bytes at all.
 STUB_CURL = """cat > bin/curl <<'CURLSTUB'
 #!/bin/bash
 out=""
@@ -87,7 +156,7 @@ printf '%s\\n' "$url" >> "$CURL_LOG"
 code=200
 body="stub"
 case "$url" in
-  *"/archive/"*) code=200; body="tarball-bytes";;
+  *"/archive/"*) code="$STUB_ARCHIVE_CODE"; body="$STUB_ARCHIVE_BODY";;
   *"/source"*) code=200; body="<html>DiverseInc/DepthSight</html>";;
   *"/ws"*) code=101; body="";;
   *"/api/v1/status"*) code=200; body='{"data":{"status":"ok"}}';;
@@ -142,6 +211,15 @@ def _requests(stdout: str) -> list:
     return out
 
 
+def _section(stdout: str, tag: str) -> str:
+    """The lines the driver tagged with `tag`, as one string."""
+    out = []
+    for line in stdout.splitlines():
+        if line.startswith(tag + " "):
+            out.append(line[len(tag) + 1:])
+    return "\n".join(out)
+
+
 def _code_lines(script: str) -> list:
     """The script's CODE lines, with their numbers.
 
@@ -157,7 +235,18 @@ def _code_lines(script: str) -> list:
     return out
 
 
-def _drive_smoke_test(env_commit: str, file_commit: str) -> dict:
+def _mentions(line: str, spellings) -> bool:
+    """Whether the line names any of the spellings (case-insensitively)."""
+    lowered = line.lower()
+    return any(spelling.lower() in lowered for spelling in spellings)
+
+
+def _drive_smoke_test(
+    env_commit: str,
+    file_commit: str,
+    archive_code: str = "200",
+    archive_body: str = "tarball-bytes",
+) -> dict:
     """Run the REAL smoke test with a fixture .env and a stubbed GitHub.
 
     The whole script is run (it is copied into the shell verbatim), because
@@ -168,6 +257,9 @@ def _drive_smoke_test(env_commit: str, file_commit: str) -> dict:
     `env_commit` is what the container ENVIRONMENT carries -- what the api
     publishes. `file_commit` is what the mounted .env carries -- a DIFFERENT
     commit, because a fixture where the two agree cannot show a disagreement.
+
+    `archive_code`/`archive_body` are what the stubbed GitHub answers for the
+    archive URL: 404, or a 200 with no bytes at all.
     """
     script = SMOKE_TEST.read_text(encoding="utf-8", errors="replace")
     export_stamp = ""
@@ -188,6 +280,8 @@ def _drive_smoke_test(env_commit: str, file_commit: str) -> dict:
         + f"printf '%s\\n' 'DEPLOYED_COMMIT={file_commit}' > \"$WORK/env\"\n"
         "export PATH=\"$WORK/bin:$PATH\"\n"
         "export CURL_LOG=\"$WORK/curl.log\"\n"
+        f"export STUB_ARCHIVE_CODE='{archive_code}'\n"
+        f"export STUB_ARCHIVE_BODY='{archive_body}'\n"
         "export STATE_DIR=\"$WORK/state\"\n"
         "export PUBLIC_BASE_URL=\"https://example.invalid\"\n"
         # The stub psql never connects anywhere, so this value is only
@@ -199,9 +293,15 @@ def _drive_smoke_test(env_commit: str, file_commit: str) -> dict:
         + "bash smoke-test.sh\n"
         "echo \"RC=$?\"\n"
         "if [ -f \"$CURL_LOG\" ]; then sed 's/^/REQUEST /' \"$CURL_LOG\"; fi\n"
+        # The log is what the operator reads, and the alert file is what
+        # reaches the channel -- both are the "loud" part of a failure.
+        "sed 's/^/LOG /' \"$STATE_DIR/smoke.log\" 2>/dev/null\n"
+        "sed 's/^/ALERT /' \"$STATE_DIR/alert\" 2>/dev/null\n"
     )
     result = _run(body)
     result["requests"] = _requests(result["stdout"])
+    result["log"] = _section(result["stdout"], "LOG")
+    result["alert"] = _section(result["stdout"], "ALERT")
     return result
 
 
@@ -228,7 +328,7 @@ class TestTheStampComesFromTheContainerEnvironment:
         )
 
     def test_the_stamp_is_never_read_out_of_a_file(self):
-        """No code line may read the stamp key out of a file.
+        """No code line may read the stamp key out of an ENVIRONMENT FILE.
 
         WHY: a stamp read out of the mounted .env is a DIFFERENT source
         than the one the api publishes, so the two can disagree -- and the
@@ -241,13 +341,29 @@ class TestTheStampComesFromTheContainerEnvironment:
         "old"; interpolating a shell-only variable instead resolves it to
         "". The mounted file can therefore never be what the api
         publishes, so it must not be read for the stamp either.
+
+        MEASURED 2026-12-04 by the 13-engine panel: the rule that used to
+        key on the literal string "ENV_FILE" did NOT see a smoke test that
+        greps the LITERAL MOUNTED PATH, and the whole nine-suite run stayed
+        GREEN (283 passed, 0 failed) with the defect reintroduced. The rule
+        is therefore keyed on ANY spelling of an environment file: the
+        ENV_FILE variable, the DEPLOY_ENV_FILE knob, /opt/depthsight/.env,
+        a relative .env. The panel MEASURED that the sidecar's working
+        directory is `/` and the file is mounted read-only at
+        /opt/depthsight/.env, so the literal path is the spelling that
+        actually works in the container (and a relative .env grep reads
+        NOTHING at all).
+
+        THE MUTATION THAT KILLS THIS TEST: the smoke test greps
+        /opt/depthsight/.env for DEPLOYED_COMMIT instead of using
+        $ENV_FILE -- RED.
         """
         source = SMOKE_TEST.read_text(encoding="utf-8")
         offenders = [
             (number, line)
             for number, line in _code_lines(source)
-            if ("DEPLOYED_COMMIT" in line or "STAMP_KEY" in line)
-            and "ENV_FILE" in line
+            if _mentions(line, STAMP_SPELLINGS)
+            and _mentions(line, ENV_FILE_SPELLINGS)
         ]
         assert not offenders, (
             "the smoke test reads the deployed commit out of a file: "
@@ -256,6 +372,87 @@ class TestTheStampComesFromTheContainerEnvironment:
             )
             + ". The stamp has to come from the container environment, which "
             "is where the api reads it from."
+        )
+
+    def test_the_environment_file_is_never_sourced_or_executed(self):
+        """The mounted .env is SANITY-CHECKED, never RUN.
+
+        WHY: sourcing (or eval'ing) the mounted .env puts its contents into
+        the script's own environment -- and the mounted file CAN carry
+        DEPLOYED_COMMIT, which is exactly the value the api does NOT
+        publish. A sourced .env would import the wrong stamp through the
+        very line that is supposed to read the right one, and the rule
+        above would not see it: the sourcing line does not have to name the
+        stamp at all.
+
+        MEASURED 2026-12-04 in the mutation worktree (C:/dev/smoke-r4): a
+        smoke test that sources $ENV_FILE -- whose fixture carries a
+        DIFFERENT commit -- fetches the FIXTURE's archive instead of the
+        environment's, and the behavioural test
+        test_it_fetches_the_archive_of_the_commit_the_environment_carries
+        goes RED. A file that carried no stamp would leave the stamp alone,
+        which is why this rule has to be structural rather than
+        behavioural.
+
+        THE MUTATION THAT KILLS THIS TEST: `. /opt/depthsight/.env` (or
+        `source "$ENV_FILE"`, or `eval "$(cat "$ENV_FILE")"`) -- RED.
+        """
+        source = SMOKE_TEST.read_text(encoding="utf-8")
+        offenders = [
+            (number, line)
+            for number, line in _code_lines(source)
+            if _mentions(line, ENV_FILE_SPELLINGS)
+            and EXECUTES_A_FILE.search(line)
+        ]
+        assert not offenders, (
+            "the smoke test runs the environment file: "
+            + "; ".join(
+                f"line {number}: {line.strip()!r}" for number, line in offenders
+            )
+            + ". Running it would put a DEPLOYED_COMMIT the api does not "
+            "publish into the script's own environment."
+        )
+
+    def test_every_assignment_of_the_stamp_comes_from_the_environment(self):
+        """Wherever the stamp is ASSIGNED, it comes from the environment.
+
+        WHY: the container's own environment is the ONLY source that can
+        hold what the api publishes (api/routes/diagnostics.py:58). An
+        assignment that takes the stamp from anything else -- a file, a
+        temp copy of a file, the output of a helper -- is the same defect
+        wearing a different hat, and the rule above only sees the ones
+        that name a file ON THE SAME LINE.
+
+        MEASURED 2026-12-04 by the 13-engine panel: the nine-suite run
+        stayed GREEN (283 passed, 0 failed) while the smoke test read the
+        stamp out of the mounted file, because no rule looked at where the
+        stamp was ASSIGNED from.
+
+        THE MUTATION THAT KILLS THIS TEST: the stamp is assigned from
+        anything other than `${DEPLOYED_COMMIT:-}` -- RED.
+        """
+        source = SMOKE_TEST.read_text(encoding="utf-8")
+        offenders = []
+        for number, line in _code_lines(source):
+            match = ASSIGNMENT.match(line)
+            if not match:
+                continue
+            name = match.group("name")
+            if not STAMP_VARIABLE.search(name):
+                continue
+            if "url" in name.lower():
+                # A URL BUILT from the stamp is not a source of the stamp.
+                continue
+            if "${DEPLOYED_COMMIT" not in match.group("rhs"):
+                offenders.append((number, line))
+        assert not offenders, (
+            "the stamp is assigned from something other than the container "
+            "environment: "
+            + "; ".join(
+                f"line {number}: {line.strip()!r}" for number, line in offenders
+            )
+            + ". The environment is the only source that can hold what the "
+            "api publishes."
         )
 
 
@@ -320,4 +517,94 @@ class TestTheSmokeTestChecksTheCommitTheApiPublishes:
         assert FILE_COMMIT not in result["stdout"], (
             "the smoke test used the commit from the mounted file: "
             + result["stdout"]
+        )
+
+
+# --------------------------------------------------------------------------
+# The gate has to fail LOUDLY
+# --------------------------------------------------------------------------
+class TestTheSmokeTestFailsLoudly:
+    def test_an_archive_that_is_not_there_fails_the_smoke_test(self):
+        """A 404 archive FAILS the smoke test, and says what is wrong.
+
+        WHY: the offer names a file that is not there. The ops container
+        runs this every five minutes, and the operator only hears about it
+        through the log and the alert file -- so a gate that fails SILENTLY
+        is exactly what this project is trying to prevent.
+
+        MEASURED 2026-12-04 by the 13-engine panel (N4): the smoke test's
+        LOUD-FAILURE branch -- ops/scripts/smoke-test.sh:322-327 (a 404 ->
+        `[FAIL]`, an empty body -> `[FAIL]`) and the `exit "$FAIL"` at :338
+        -- had NO test at all, while the SKIP case was covered. MEASURED
+        2026-12-03: the whole block is piped into `tee`, so it runs in a
+        SUBSHELL and the FAIL=1 set inside it never reaches the parent
+        shell (the script's own comment at :334-338) -- the EXIT STATUS is
+        the only thing that carries the failure out, and the alert file is
+        written from it.
+
+        THE MUTATION THAT KILLS THIS TEST: the FAIL branch is dropped, so
+        a 404 archive is accepted -- RED.
+        """
+        result = _drive_smoke_test(
+            ENV_COMMIT, FILE_COMMIT, archive_code="404", archive_body="Not Found"
+        )
+        assert result["rc"] != 0, (
+            "the smoke test passed with an archive that does not exist: "
+            + result["stdout"]
+        )
+        assert "[FAIL]" in result["log"], (
+            "the smoke test's LOG does not say [FAIL]: " + result["log"]
+        )
+        assert "404" in result["stdout"], (
+            "the failure does not report the status it got: " + result["stdout"]
+        )
+        assert ARCHIVE_URL.format(commit=ENV_COMMIT) in result["stdout"], (
+            "the failure does not name the archive that is missing: "
+            + result["stdout"]
+        )
+        assert FILE_COMMIT not in result["stdout"], (
+            "the smoke test checked the commit from the mounted file: "
+            + result["stdout"]
+        )
+        assert "FAILED" in result["alert"], (
+            "the failure did not reach the alert file the operator reads: "
+            + result["alert"]
+        )
+
+    def test_an_empty_archive_fails_the_smoke_test(self):
+        """A 200 with NO BYTES is not an archive, and it FAILS.
+
+        WHY: GitHub answers 200 with an empty body for a tarball that is
+        not there. A check that only looks at the status code calls that a
+        healthy offer -- the offer promises a downloadable file, and an
+        empty file is not a download.
+
+        MEASURED 2026-12-04 by the 13-engine panel (N4): the empty-body
+        branch -- ops/scripts/smoke-test.sh:325-327 -- was untested here.
+        MEASURED 2026-12-04 in the mutation worktree (C:/dev/smoke-r4): with
+        the branch dropped, the run exits 0 and the operator is told
+        nothing.
+
+        THE MUTATION THAT KILLS THIS TEST: the empty-body branch is
+        dropped, so an EMPTY archive is accepted -- RED.
+        """
+        result = _drive_smoke_test(
+            ENV_COMMIT, FILE_COMMIT, archive_code="200", archive_body=""
+        )
+        assert result["rc"] != 0, (
+            "the smoke test passed with an EMPTY archive: " + result["stdout"]
+        )
+        assert "[FAIL]" in result["log"], (
+            "the smoke test's LOG does not say [FAIL]: " + result["log"]
+        )
+        assert "empty" in result["stdout"].lower(), (
+            "the failure does not say the archive was empty: " + result["stdout"]
+        )
+        assert ARCHIVE_URL.format(commit=ENV_COMMIT) in result["stdout"], (
+            "the failure does not name the archive that is empty: "
+            + result["stdout"]
+        )
+        assert "FAILED" in result["alert"], (
+            "the failure did not reach the alert file the operator reads: "
+            + result["alert"]
         )

@@ -86,7 +86,8 @@ git config --global url."https://github.com/".insteadOf "git@github.com:"
 git remote set-url origin https://github.com/DiverseInc/DepthSight.git
 git pull origin main
 git log -1 --oneline          # MUST show the expected commit, else the pull no-opped
-export PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh --print)   # validates the commit; REFUSES a dirty checkout; writes NOTHING
+PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh --print)   # validates the commit; REFUSES a dirty checkout; writes NOTHING
+export PUBLISH_COMMIT                                                  # a SEPARATE line: `export X=$(cmd)` returns 0 whatever cmd returned, so under `set -e` a refused stamp would NOT stop the sequence
 docker compose build --no-cache mcp-memory api websocket bot market_data celery_worker frontend pwa ops
 docker compose up -d --no-deps mcp-memory api websocket bot market_data celery_worker frontend pwa ops
 docker compose up -d --no-deps --force-recreate api   # the stamp lives in the api's environment
@@ -108,19 +109,25 @@ docker compose exec -T api printenv DEPLOYED_COMMIT || echo "STAMP NOT READABLE 
   the value the service publishes as the `commit` field of
   `GET /api/v1/status`, and it is what the offer points a reader at. Print it
   and compare it with `git rev-parse HEAD`: they must be the same commit.
-- **`deploy.sh` is NOT this repository's deploy path.** It is the one-click
-  installer for UPSTREAM's code: it clones
-  `https://github.com/DepthSight-Pro/DepthSight.git` (`deploy.sh:97`) and its
-  cron runs THAT checkout's `update.sh` (`deploy.sh:232`). MEASURED 2026-11-11
-  against upstream's `main`: that `update.sh` has NO stamp step (no
-  `record_deployed_commit`, no `DEPLOYED_COMMIT` anywhere in it) and upstream
-  has no `ops/scripts/record_deployed_commit.sh` at all -- so that deployment
-  publishes no commit and has no archive to name. A host deployed from THIS
-  repository runs THIS repository's `update.sh`, whose stamp refuses unless
-  the DECLARED origin is this repository's public one
-  (`ops/scripts/record_deployed_commit.sh:117-160`). **The origin the stamp
-  checks and the origin `deploy.sh` clones are two different deployments, not
-  one.**
+- **`deploy.sh` is NOT the Elestio deploy path, but it IS a deploy path of
+  THIS repository.** It is the one-click installer, inherited from upstream
+  and CHANGED by this fork: it clones
+  `https://github.com/DiverseInc/DepthSight.git` (`deploy.sh:98`) into
+  `/opt/depthsight` and refuses to go on if the checkout is not this fork
+  (`deploy.sh:114-118`, `deploy.sh:136-140`), so a fresh install gets THIS
+  repository's code and not upstream's. MEASURED 2026-12-04: the bullet
+  that used to say it clones `DepthSight-Pro/DepthSight` was FALSE, and a
+  false bullet about which repository a path deploys is a false bullet about
+  which paths have to export the stamp.
+  So the paths that deploy this repository are: the Elestio CI/CD pipeline
+  (the post-deploy hook), the MANUAL sequence above, `update.sh` (which the
+  installer's cron runs), and `deploy.sh`'s own first install. All of them
+  now EXPORT the stamp; the one-click installer's first deploy publishes no
+  commit until the next one, because there is nothing to publish before the
+  checkout exists. A host deployed from this repository runs THIS
+  repository's `update.sh`, whose stamp refuses unless the DECLARED origin
+  is this repository's public one
+  (`ops/scripts/record_deployed_commit.sh:117-160`).
 
 - **`bash ops/scripts/record_deployed_commit.sh --print` is not optional.** It
   validates the commit and REFUSES a dirty checkout, and it WRITES NOTHING:
@@ -151,12 +158,13 @@ docker compose exec -T api printenv DEPLOYED_COMMIT || echo "STAMP NOT READABLE 
     touches `.env`, and `update.sh` asks the stamp script for the commit
     (`--print`, which writes nothing) and exports it as well.
 - **The `api` service is ALWAYS recreated, even when nothing in it changed.**
-  `env_file` is read when the container is CREATED, so a container that is left
-  running keeps the environment it was created with. On a bot-only deploy the
-  `api` would otherwise keep publishing the PREVIOUS commit while the `bot`
-  already runs the new code -- and the archive the offer points at would not
-  contain the running bot. `--force-recreate` rebuilds nothing; it re-creates
-  the container so it picks up the stamp that was just written.
+  A container's environment is fixed when the container is CREATED, so a
+  container that is left running keeps the environment it was created with.
+  On a bot-only deploy the `api` would otherwise keep publishing the PREVIOUS
+  commit while the `bot` already runs the new code -- and the archive the
+  offer points at would not contain the running bot. `--force-recreate`
+  rebuilds nothing; it re-creates the container so it picks up the stamp that
+  was just exported into the environment.
 - **The deployment has to be ONE COMMIT, so the service list is explicit.**
   The AGPL-3.0 section 13 offer names ONE commit — the `commit` field of
   `GET /api/v1/status` — and promises that its archive is the exact tree of
