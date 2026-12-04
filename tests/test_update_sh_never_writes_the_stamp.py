@@ -88,6 +88,43 @@ So the rules below are:
      manual block is driven in a throwaway repository whose stamp script
      refuses, and the sequence has to stop there.
 
+WHAT CHANGED ON 2026-12-04, ROUND 5 (THE PANEL'S FIVE FINDINGS)
+----------------------------------------------------------------
+The round-4 panel measured five gaps in the rules above. Each one is closed
+here, and each one is closed by a MUTANT that goes RED.
+
+  F2  the export assertion could be satisfied by a COMMENT. The panel's
+      mutant M16 (the `export PUBLISH_COMMIT` line DELETED from update.sh)
+      left the whole nine-suite run GREEN at 293 passed -- and the api
+      would have published NO commit at all, because a variable that is
+      not exported never reaches `docker compose`. The rule here asks for a
+      REAL statement: the line's CODE, with its comment stripped, has to
+      BE an `export PUBLISH_COMMIT` statement -- and for the TWO-LINE
+      form, because `export X=$(cmd)` returns 0 whatever `cmd` returned.
+  F3  the AGENTS.md exemption was BY FILE, so it hid EVERY git-verb line
+      in that file, not just the one deliberate human check. The panel's
+      mutants M8 (a `git rev-parse` added to the manual deploy block) and
+      M9 (the sanctioned `git log -1 --oneline` turned into
+      `git log -1 --format=%H`) both SURVIVED. The exemption is now BY
+      LINE: exactly one sanctioned human check is exempt, and every other
+      line of every deploy path faces the git rules.
+  F4  only AGENTS.md was scanned among the markdown files, so README.md
+      and ops/README.md -- documented deploy paths of this repository --
+      were invisible to the guard. The panel's mutant M10 (a stamp
+      assignment added to README.md's deploy block) SURVIVED. Every
+      markdown file that carries a deploy block is a deploy source now.
+  F5  the comment above the git-verb list said "every git verb whose
+      output can be a commit", and the list was NOT exhaustive: the
+      panel's mutant M14 (`git for-each-ref --format='%(objectname)'`)
+      SURVIVED. The list is now the MEASURED list of the verbs whose
+      OUTPUT is a commit id, and the comment says exactly what the list
+      is and what it leaves out, and why.
+  F6  a second implementation did not have to be git at all: the panel's
+      mutant M17 (`SHA=$(curl -s .../commits/main | jq -r .sha)`)
+      SURVIVED, because every rule that looked for one knew only git
+      verbs and two variable names. A right-hand side that is
+      COMMIT-SHAPED is an offender now, whatever the variable is called.
+
 WHAT THIS FILE CLAIMS, AND HOW FAR THAT IS PROVEN
 --------------------------------------------------
 "The new rules are STRICTLY WIDER than the rule they replaced" is NOT what
@@ -112,6 +149,12 @@ exist, and it is there for a MEASURED reason:
 `DEPLOYED_COMMIT_PUBLISHED=$COMMIT` is printed by
 ops/scripts/publish_deployed_commit.sh, and the api reads the key
 `DEPLOYED_COMMIT` -- not a variable whose name happens to contain it.
+
+The corpus is 27,648 generated spellings (24 prefixes x 3 assignment forms x
+2 names x 24 value forms x 8 suffixes) plus the shapes that are written out
+by hand. The round-4 panel swept a corpus of the same size independently and
+measured the same DIRECTION of the relation, so the numbers below are a
+reproduction and not a claim.
 """
 
 import base64
@@ -126,6 +169,20 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 STAMP_SCRIPT = "ops/scripts/record_deployed_commit.sh"
 AGENTS_MD = "AGENTS.md"
+# The other markdown files that DOCUMENT a deploy path of this repository.
+#
+# MEASURED 2026-12-04 (round-4 panel): the panel's mutant M10 -- a stamp
+# assignment added to README.md's documented deploy block -- SURVIVED the
+# whole nine-suite run, because the guard scanned only the shell scripts and
+# the bash blocks of AGENTS.md. A documented deploy path is a deploy path:
+# the operator can paste it.
+#
+# These two are named EXPLICITLY (and read explicitly) so that the
+# observability analysis can attribute them to this file: a path that is
+# only known at RUNTIME -- a file yielded by os.walk -- is NOT attributed
+# to a specific file.
+README_MD = "README.md"
+OPS_README_MD = "ops/README.md"
 UPDATE_SH = "update.sh"
 PUBLISH_SCRIPT = "ops/scripts/publish_deployed_commit.sh"
 
@@ -197,27 +254,17 @@ def _executable_lines(path: Path):
     return out
 
 
-def _agents_bash_blocks():
-    """The FENCED BASH blocks of AGENTS.md, as lists of executable lines.
-
-    The manual deploy block is a DEPLOY PATH -- the maintainer has no SSH
-    and pastes it into the Elestio web terminal -- so the rules that protect
-    the stamp have to apply to it.
+def _bash_blocks_of(path):
+    """The FENCED BASH blocks of one markdown file, as lists of executable
+    lines.
 
     Only the fenced bash blocks are scanned. The PROSE around them talks
     about the stamp (`DEPLOYED_COMMIT=${PUBLISH_COMMIT:-}`, "with
     `DEPLOYED_COMMIT=old` sitting in `.env`") and is not code that can run;
     scanning prose would flag the documentation of the very rule.
-
-    MEASURED 2026-12-04 by the reviewer panel: the mutant that appended
-    `|| true` to the stamp step of the manual block passed the whole
-    nine-suite run (283 passed), because the guard scanned only `*.sh`
-    files. This function is what makes AGENTS.md visible to it.
     """
     try:
-        text = (REPO_ROOT / AGENTS_MD).read_text(
-            encoding="utf-8", errors="replace"
-        )
+        text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return []
     blocks = []
@@ -241,11 +288,47 @@ def _agents_bash_blocks():
     return blocks
 
 
+def _agents_bash_blocks():
+    """The FENCED BASH blocks of AGENTS.md, as lists of executable lines.
+
+    The manual deploy block is a DEPLOY PATH -- the maintainer has no SSH
+    and pastes it into the Elestio web terminal -- so the rules that protect
+    the stamp have to apply to it.
+
+    MEASURED 2026-12-04 by the reviewer panel: the mutant that appended
+    `|| true` to the stamp step of the manual block passed the whole
+    nine-suite run (283 passed), because the guard scanned only `*.sh`
+    files. This function is what makes AGENTS.md visible to it.
+    """
+    return _bash_blocks_of(REPO_ROOT / AGENTS_MD)
+
+
+def _other_markdown_files():
+    """Every markdown file in the repository, minus the three that are read
+    by name."""
+    named = {AGENTS_MD, README_MD, OPS_README_MD}
+    for dirpath, dirnames, filenames in os.walk(REPO_ROOT):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        for name in sorted(filenames):
+            if not name.endswith(".md"):
+                continue
+            path = Path(dirpath) / name
+            if path.relative_to(REPO_ROOT).as_posix() in named:
+                continue
+            yield path
+
+
 def _deploy_sources():
     """Every (label, lines, is_script) a deploy path can live in.
 
-    A deploy path is either a shell script or one of the fenced bash blocks
-    of AGENTS.md.
+    A deploy path is either a shell script, or one of the fenced bash blocks
+    of a markdown file that DOCUMENTS one.
+
+    MEASURED 2026-12-04 (round-4 panel): the guard scanned only the shell
+    scripts and the bash blocks of AGENTS.md, so README.md and ops/README.md
+    -- documented deploy paths of this repository -- were invisible to it,
+    and the panel's mutant M10 (a stamp assignment added to README.md's
+    deploy block) SURVIVED the whole nine-suite run at 293 passed.
     """
     for path in _shell_scripts():
         yield (
@@ -253,8 +336,18 @@ def _deploy_sources():
             _executable_lines(path),
             True,
         )
-    for index, block in enumerate(_agents_bash_blocks()):
+    # The documented deploy docs are read BY NAME, so that the observability
+    # analysis can attribute them to this file.
+    for index, block in enumerate(_bash_blocks_of(REPO_ROOT / AGENTS_MD)):
         yield f"{AGENTS_MD} (bash block {index + 1})", block, False
+    for index, block in enumerate(_bash_blocks_of(REPO_ROOT / README_MD)):
+        yield f"{README_MD} (bash block {index + 1})", block, False
+    for index, block in enumerate(_bash_blocks_of(REPO_ROOT / OPS_README_MD)):
+        yield f"{OPS_README_MD} (bash block {index + 1})", block, False
+    for path in _other_markdown_files():
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        for index, block in enumerate(_bash_blocks_of(path)):
+            yield f"{rel} (bash block {index + 1})", block, False
 
 
 # A redirection that is NOT an error redirection: `2>/dev/null`, `2>&1` and
@@ -262,12 +355,40 @@ def _deploy_sources():
 REDIRECT_RE = re.compile(r"(?<![\d&])>{1,2}(?!&)\s*[^|\n]*")
 ENV_TARGET_RE = re.compile(r"\.env\b|ENV_FILE", re.IGNORECASE)
 
-# Every git verb whose OUTPUT CAN BE A COMMIT. `git rev-parse` is the obvious
-# one, but the panel MEASURED on 2026-12-03 that a second implementation
-# written as `git log -1 --format=%H` slips past a rule that only names
-# `git rev-parse HEAD` -- so the rule names the verbs, not the spelling.
-# `git rev-list`, `git describe`, `git show`, `git name-rev` and
-# `git cat-file` can all name a commit too.
+# The git verbs whose OUTPUT IS a commit id -- the verbs a deploy path would
+# use to ASK git for the commit it is about to publish.
+#
+# `git rev-parse` is the obvious one, but the panel MEASURED on 2026-12-03
+# that a second implementation written as `git log -1 --format=%H` slips
+# past a rule that only names `git rev-parse HEAD` -- so the rule names the
+# verbs, not the spelling.
+#
+# MEASURED on 2026-12-04 (round-4 panel): this list was NOT exhaustive while
+# the comment above it claimed that it was. The panel's mutant M14 --
+# `SHA=$(git for-each-ref --format='%(objectname)' refs/heads/main)` --
+# SURVIVED the whole nine-suite run, because `for-each-ref` was not in the
+# list. The verbs below are the MEASURED list of the git subcommands whose
+# output is a commit id, or a list of them.
+#
+# WHAT THE LIST LEAVES OUT, AND WHY (the honest half):
+#   * the verbs that print a sha as INCIDENTAL progress output while they do
+#     something else -- `git pull` prints `abc..def` while it updates the
+#     tree, `git commit` prints `[branch abc]` while it commits, `git push`,
+#     `git fetch` and `git merge` print shas while they move objects around.
+#     They are MUTATIONS, not QUERIES, and this repository's own deploy
+#     scripts run `git fetch` and `git reset` on every single deploy;
+#   * the verbs whose output is a LINE OF TEXT that merely happens to carry a
+#     sha -- `git grep` prints `sha:file:line`, `git diff` and `git
+#     shortlog` print diffs and subjects;
+#   * the verbs that print names and settings rather than ids -- `git
+#     branch` (only its verbose modes print ids, and `git branch
+#     --show-current` is a plausible line in a deploy script), `git status`,
+#     `git config`, `git remote`, `git tag`;
+#   * `git fsck` and `git bisect`, which print a sha as a diagnostic while
+#     they check or narrow something else.
+# `git show-ref` is in the list for the record, but the `show` alternative
+# already catches it: MEASURED on 2026-12-04, `\bshow\b` matches the `show`
+# inside `show-ref`, because `-` is not a word character.
 #
 # MEASURED on 2026-12-04: the first version of this pattern was
 # `\bgit\s+(?:-\S+\s+)*(?:rev-parse|...)\b`, and the panel's mutant M13
@@ -278,7 +399,54 @@ ENV_TARGET_RE = re.compile(r"\.env\b|ENV_FILE", re.IGNORECASE)
 # GREEN again.
 COMMIT_PRODUCING_GIT = re.compile(
     r"\bgit\s+(?:-{1,2}[^\s]+(?:\s+[^\s]+)?\s+)*"
-    r"(?:rev-parse|rev-list|log|describe|show|name-rev|cat-file)\b"
+    r"(?:rev-parse|rev-list|log|describe|show|name-rev|cat-file"
+    r"|for-each-ref|show-ref|merge-base|ls-remote|blame|cherry|reflog)\b"
+)
+
+# The ONE human-facing git line the guard exempts: the manual deploy block
+# in AGENTS.md shows the pulled commit to a human with
+# `git log -1 --oneline`, next to the block's own comment "MUST show the
+# expected commit, else the pull no-opped". It DISPLAYS a commit; it
+# assigns nothing and implements nothing.
+#
+# MEASURED 2026-12-04 (round-4 panel): the exemption used to be BY FILE
+# (`if not is_script: continue` for AGENTS.md), so it hid EVERY git-verb
+# line in that file -- the panel's mutant M8 (`SHA=$(git rev-parse HEAD)`
+# added to the manual block) and its mutant M9 (this very line turned into
+# `git log -1 --format=%H`) both SURVIVED the whole nine-suite run. The
+# exemption is BY LINE now: this pattern, and nothing else.
+SANCTIONED_HUMAN_CHECK_RE = re.compile(r"^git\s+log\s+-1\s+--oneline$")
+
+# A RIGHT-HAND SIDE that is COMMIT-SHAPED: it carries a commit id out of
+# something that is not the one implementation.
+#
+# MEASURED 2026-12-04 (round-4 panel): the panel's mutant M17 --
+# `SHA=$(curl -s https://api.github.com/repos/DiverseInc/DepthSight/commits/main
+# | jq -r .sha)` -- SURVIVED the whole nine-suite run, because every rule
+# that looked for a second implementation knew only git verbs and two
+# variable names. A second implementation does not HAVE to be git: the
+# public repository's own commits API hands out the same id.
+#
+# The rule is deliberately NARROW -- it names three shapes and nothing else,
+# and it is MEASURED against every scanned source in the pristine tree (the
+# false-positive count is 0):
+#   * a git pretty format that prints a commit id (`%(objectname)`,
+#     `--format=%H`);
+#   * a JSON member named `sha` (`jq -r .sha`, `["sha"]`);
+#   * the commits API of a git host (`/commits/<ref>`).
+# It must NOT trip on the things that merely LOOK like a digest: `sha256sum`,
+# `md5sum`, a `printf` format, an image digest (`repo@sha256:...`). None of
+# those is a commit id, and the false-positive measurement over the whole
+# tree is what proves it.
+_COMMIT_SHAPED_GIT_RE = re.compile(
+    r"%\(objectname(?::[^)]*)?\)"                   # git for-each-ref
+    r"|(?:--format|--pretty)\s*=?\s*['\"]?%[hH]\b"  # git log --format=%H
+    r"|\bformat:%[hH]\b"                           # git log --pretty=format:%H
+)
+_COMMIT_SHAPED_JSON_RE = re.compile(
+    r"['\"]sha['\"]\s*:"                            # a JSON object with "sha"
+    r"|(?<![\w.])\.sha\b"                           # a dotted JSON member
+    r"|/commits/[A-Za-z0-9._~:@/-]+"                # the commits API
 )
 
 # Git's OWN INTERNALS. A commit can be obtained from `.git/HEAD` without
@@ -388,6 +556,32 @@ def _source_is_the_stamp_script(lines, name):
     return all(_is_stamp_output(value) for value in sources)
 
 
+# The assignment FORMS that MASK the exit status of the command
+# substitution. In bash `export X=$(cmd)`, `local X=$(cmd)` and
+# `declare X=$(cmd)` all return 0 whatever `cmd` returned, so under `set -e`
+# a REFUSED stamp does not stop the deploy. A PLAIN assignment returns the
+# status of the substitution, and that is what makes the refusal abort.
+#
+# MEASURED 2026-12-04 by the reviewer panel: the pre-PR `update.sh` exited 1
+# and aborted the deploy; the one-line-export version exited 0 and printed
+# "UPDATE COMPLETE!".
+_EXIT_STATUS_MASKING_PREFIXES = ("export", "declare", "local", "readonly")
+
+
+def _masks_the_exit_status(line, name):
+    """True when THIS variable is assigned through a prefix that masks the
+    exit status of the command substitution.
+
+    The prefix may sit anywhere on the line (`cd /opt/app/depthsight &&
+    export DEPLOYED_COMMIT=...`), and it may carry a flag (`declare -r`).
+    """
+    pattern = (
+        r"(?<![A-Za-z0-9_])(?:export|declare|local|readonly)"
+        r"(?:\s+-\w+)*\s+" + re.escape(name) + r"\s*="
+    )
+    return re.search(pattern, line) is not None
+
+
 def _assignment_offender(lines, line):
     """Why this line is an offender, or None when the line is allowed.
 
@@ -396,11 +590,22 @@ def _assignment_offender(lines, line):
       * the line asks the stamp script for it (`--print`), or
       * the line hands on a variable that this same file took from that one
         call.
+
+    The one way of asking for it that is NOT allowed is asking for it AND
+    exporting it in the SAME line: `export X=$(cmd)` returns 0 whatever
+    `cmd` returned, so a refused stamp would not stop the deploy. The
+    product's shape is the TWO-LINE one (the assignment, then the export).
     """
     for name, value in _assignments(line):
         if name not in COMMIT_CARRYING_VARS:
             continue
         if _is_stamp_output(value):
+            if _masks_the_exit_status(line, name):
+                return (
+                    f"{name} is taken and exported in ONE line: `export "
+                    "X=$(cmd)` returns 0 whatever cmd returned, so a refused "
+                    "stamp would not stop the deploy"
+                )
             continue
         source = _hand_over_source(value)
         if source and _source_is_the_stamp_script(lines, source):
@@ -412,44 +617,117 @@ def _assignment_offender(lines, line):
     return None
 
 
-def _git_rules_for(label):
-    """Whether the git rules apply to this deploy path.
+def _is_commit_shaped(value):
+    """True when the value carries a commit id that git did not validate."""
+    if "git" in value and _COMMIT_SHAPED_GIT_RE.search(value):
+        return True
+    return bool(_COMMIT_SHAPED_JSON_RE.search(value))
 
-    They apply to the SHELL SCRIPTS. They do NOT apply to the AGENTS.md
-    bash blocks, and the reason is written down in `_file_offenders`: the
-    manual block contains one git-verb line and it is a deliberate
-    human-facing check of the pulled commit (`git log -1 --oneline`), not a
-    second implementation of the stamp. Every way a value can REACH the
-    stamp key in that block is caught by the assignment rule.
+
+def _commit_shaped_offender(line):
+    """Why this line carries a commit the one implementation did not
+    validate, or None.
+
+    The rule does not care what the variable is CALLED. MEASURED 2026-12-04
+    (round-4 panel): the panel's mutant M17 put the commit in a variable
+    called `SHA`, and the two names the product uses are not the only names
+    a second implementation can use.
+
+    Killing mutation: delete the `_commit_shaped_offender` call from
+    `_file_offenders` and the panel's M17 goes GREEN again.
     """
-    return not label.startswith(AGENTS_MD)
+    for _name, value in _assignments(line):
+        if _is_commit_shaped(value):
+            return (
+                "carries a commit id that the one implementation did not "
+                "validate"
+            )
+    return None
 
 
-def _file_offenders(rel, lines, git_rules=True):
+def _git_rule_exempt(rel, line):
+    """Whether THIS LINE is exempt from the git rules.
+
+    MEASURED 2026-12-04 (round-4 panel): the exemption used to be BY FILE
+    (`if not is_script: continue` for AGENTS.md), and that hid EVERY
+    git-verb line in that file -- the panel's mutant M8 (a `git rev-parse`
+    added to the manual deploy block) and its mutant M9 (the sanctioned
+    `git log -1 --oneline` turned into `git log -1 --format=%H`) both
+    SURVIVED the whole nine-suite run because of it. The exemption is BY
+    LINE now: exactly one sanctioned human check is exempt, and every other
+    line of every deploy path faces the git rules.
+    """
+    if not rel.startswith(AGENTS_MD):
+        return False
+    code = _strip_inline_comment(line).strip()
+    return bool(SANCTIONED_HUMAN_CHECK_RE.match(code))
+
+
+# A REAL export statement: the CODE of the line -- its comment stripped --
+# has to BE an export of PUBLISH_COMMIT. A comment that MENTIONS the export
+# is not an export.
+EXPORT_STATEMENT_RE = re.compile(r"^export\s+PUBLISH_COMMIT(?:\s*=.*)?$")
+
+
+def _export_offender(rel, lines):
+    """Why this deploy path does not export the stamp, or None.
+
+    A deploy path that takes the validated commit has to hand it to the
+    container through the ENVIRONMENT, which means `export PUBLISH_COMMIT`
+    -- and it has to be a SEPARATE line, because `export X=$(cmd)` returns
+    0 whatever `cmd` returned, so under `set -e` a REFUSED stamp would not
+    stop the deploy.
+
+    MEASURED 2026-12-04 (round-4 panel): the rule that existed until then
+    asserted only that SOME line of the file contained both "export" and
+    "PUBLISH_COMMIT", and a COMMENT satisfied it -- the panel's mutant M16
+    (the `export PUBLISH_COMMIT` line DELETED from update.sh) left the
+    whole nine-suite run GREEN at 293 passed, so the api would have
+    published NO commit at all.
+
+    Killing mutation: accept any line that mentions PUBLISH_COMMIT (the
+    rule that was there before), and the panel's M16 goes GREEN again.
+    """
+    if rel == STAMP_SCRIPT:
+        return None
+    for index, line in enumerate(lines):
+        for name, value in _assignments(line):
+            if name != "PUBLISH_COMMIT" or not _is_stamp_output(value):
+                continue
+            following = lines[index + 1] if index + 1 < len(lines) else ""
+            code = _strip_inline_comment(following).strip()
+            if not EXPORT_STATEMENT_RE.match(code):
+                return (
+                    f"{name} is taken from {STAMP_SCRIPT} but the next line "
+                    f"is not an export statement: {following!r}"
+                )
+    return None
+
+
+def _file_offenders(rel, lines):
     """Every (line, reason) in this file that breaks the rules.
 
     The stamp script is the ONE implementation, so it is exempt from all of
     them: it is the place where the commit is computed and the place where
     the stamp is written.
 
-    `git_rules` is False for the AGENTS.md bash blocks, and the reason is
-    written down there: the manual block contains ONE git-verb line, and it
-    is a deliberate human-facing check of the pulled commit (`git log -1
-    --oneline`, with the block's own comment "MUST show the expected
-    commit, else the pull no-opped"). It displays a commit; it does not
-    implement a stamp. Every way a value can REACH the stamp key in that
-    block is caught by the assignment rule above, which is the rule that
-    matters there.
+    The git rules apply to EVERY deploy path -- the shell scripts AND the
+    documented deploy blocks in the markdown files. The exemption is BY
+    LINE (`_git_rule_exempt`), not by file.
     """
     if rel == STAMP_SCRIPT:
         return []
     offenders = []
     for line in lines:
-        if git_rules and COMMIT_PRODUCING_GIT.search(line):
-            offenders.append((line, "computes the commit with git"))
-        if git_rules and GIT_INTERNALS_RE.search(line):
-            offenders.append((line, "reads git's own internals"))
+        if not _git_rule_exempt(rel, line):
+            if COMMIT_PRODUCING_GIT.search(line):
+                offenders.append((line, "computes the commit with git"))
+            if GIT_INTERNALS_RE.search(line):
+                offenders.append((line, "reads git's own internals"))
         reason = _assignment_offender(lines, line)
+        if reason:
+            offenders.append((line, reason))
+        reason = _commit_shaped_offender(line)
         if reason:
             offenders.append((line, reason))
     return offenders
@@ -476,26 +754,52 @@ def _old_rule_flags(rel, line):
 #
 # The corpus is GENERATED over the space a second implementation can take:
 # a PREFIX (where the assignment sits in the line), an ASSIGNMENT FORM (a
-# plain assignment or an export), a NAME (the two that carry a commit), a
-# VALUE FORM (where the value comes from) and a SUFFIX (what follows it).
+# plain assignment, an export, or a local), a NAME (the two that carry a
+# commit), a VALUE FORM (where the value comes from) and a SUFFIX (what
+# follows it).
 #
 # The panel MEASURED on 2026-12-04 that the 2026-12-03 rules missed 176 of
 # the 832 spellings of that space (42.3%), because the assignment rule only
 # saw assignments at the START of a line. The prefixes below are what makes
 # that shape representable: `cd /opt/app/depthsight && DEPLOYED_COMMIT=...`
 # is the panel's own M3.
+#
+# MEASURED 2026-12-04 (round-4 panel): the space is now 24 prefixes x 3
+# assignment forms x 2 names x 24 value forms x 8 suffixes = 27,648
+# generated spellings, plus the written-out shapes below. The round-4
+# panel swept a corpus of the same size independently and measured the same
+# DIRECTION of the relation: every spelling the OLD rule caught is still
+# caught, except the documented exceptions, and the new rules catch many
+# more.
 
 _PREFIXES = (
     "",
     "cd /opt/app/depthsight && ",
     "cd /opt/app/depthsight && cd /opt/app/depthsight && ",
+    "cd /opt/depthsight && ",
+    "cd /srv/app && ",
+    "cd /home/deploy/app && ",
     "docker compose up -d && ",
+    "docker compose up -d --no-deps api && ",
+    "docker compose build api && ",
     "echo deploying && ",
+    "echo deploying && cd /opt/app/depthsight && ",
     "true && ",
     "cd /opt/app/depthsight; ",
+    "cd /opt/app/depthsight; cd /opt/app/depthsight; ",
+    "export CI=true && ",
+    "set -e; ",
+    "if true; then ",
+    "bash -lc '",
+    "sudo -u deploy bash -c '",
+    "time ",
+    "( ",
+    "{ ",
+    "  ",
+    "cd /opt/app/depthsight && docker compose pull && ",
 )
 
-_ASSIGN_FORMS = ("", "export ")
+_ASSIGN_FORMS = ("", "export ", "local ")
 
 _VALUE_FORMS = (
     ("a file that is not the stamp", "$(cat /tmp/not-the-stamp)"),
@@ -503,13 +807,49 @@ _VALUE_FORMS = (
     ("git rev-parse", "$(git rev-parse HEAD)"),
     ("git log", "$(git log -1 --format=%H)"),
     ("git with an option", "$(git -C . rev-parse HEAD)"),
+    ("git with two options", "$(git -c core.abbrev=40 -C . rev-parse HEAD)"),
     ("git's own internals", "$(cat .git/HEAD)"),
     ("the one implementation", STAMP_OUTPUT),
     ("a hand-over of a variable this file never took from the stamp",
      '"$COMMIT"'),
+    # --- the shapes the round-4 panel's M14 and M17 took, added 2026-12-04 ---
+    ("git for-each-ref",
+     "$(git for-each-ref --format='%(objectname)' refs/heads/main)"),
+    ("git merge-base", "$(git merge-base HEAD origin/main)"),
+    ("git ls-remote", "$(git ls-remote origin main | cut -f1)"),
+    ("git show-ref", "$(git show-ref --hash refs/heads/main)"),
+    ("git blame", "$(git blame --porcelain app.py | head -1 | cut -d' ' -f1)"),
+    ("git cherry", "$(git cherry upstream/main)"),
+    ("git reflog", "$(git reflog -1)"),
+    ("git rev-list", "$(git rev-list -1 HEAD)"),
+    ("git describe", "$(git describe --always)"),
+    ("git name-rev", "$(git name-rev HEAD)"),
+    ("git cat-file", "$(git cat-file commit HEAD)"),
+    ("git's own refs", "$(cat .git/refs/heads/main)"),
+    ("the public repository's commits API",
+     "$(curl -s https://api.github.com/repos/DiverseInc/DepthSight/commits"
+     "/main | jq -r .sha)"),
+    ("the public repository's commits API, by grep",
+     "$(curl -s https://api.github.com/repos/DiverseInc/DepthSight/commits"
+     "/main | grep -oE '[0-9a-f]{40}' | head -1)"),
+    ("a digest of a file, not a commit",
+     "$(sha256sum package.tar.gz | cut -d' ' -f1)"),
 )
 
-_SUFFIXES = ("", " || true", "   # a comment")
+_SUFFIXES = (
+    "",
+    " || true",
+    "   # a comment",
+    " # note",
+    " ; echo stamped",
+    " && docker compose up -d",
+    " || echo FAILED",
+    " ; true",
+)
+
+# The suffixes that change NOTHING about what the line does: an empty one
+# and a pure comment.
+_BENIGN_SUFFIXES = ("", "   # a comment", " # note")
 
 # The three kinds of corpus line.
 OFFENDER = "offender"
@@ -550,11 +890,14 @@ def _corpus():
                     for suffix in _SUFFIXES:
                         line = f"{prefix}{form}{name}={value}{suffix}"
                         # The sanctioned hand-over: the value IS the one
-                        # implementation's output, and nothing follows it
-                        # except a comment.
+                        # implementation's output, it is taken by a PLAIN
+                        # assignment -- an `export` or a `local` in the SAME
+                        # line masks the exit status of the refusal -- and
+                        # nothing follows it except a comment.
                         clean = (
                             value == STAMP_OUTPUT
-                            and suffix in ("", "   # a comment")
+                            and suffix in _BENIGN_SUFFIXES
+                            and not form
                         )
                         category = SANCTIONED if clean else OFFENDER
                         corpus.append((
@@ -586,6 +929,12 @@ def _corpus():
          "SHA=$(cat .git/HEAD)", OFFENDER),
         ("a git verb on its own",
          "git rev-parse HEAD", OFFENDER),
+        ("M14: a commit read with for-each-ref",
+         "SHA=$(git for-each-ref --format='%(objectname)' refs/heads/main)",
+         OFFENDER),
+        ("M17: a commit read from the public repository's API",
+         "SHA=$(curl -s https://api.github.com/repos/DiverseInc/DepthSight"
+         "/commits/main | jq -r .sha)", OFFENDER),
         ("a mention of the stamp script on the line itself",
          "DEPLOYED_COMMIT=$(cat /tmp/not-the-stamp) "
          "# see ops/scripts/record_deployed_commit.sh --print", OFFENDER),
@@ -597,6 +946,8 @@ def _corpus():
          "DEPLOYED_COMMIT_PUBLISHED=$COMMIT", UNRELATED),
         ("a name that merely contains the hand-off name",
          "PREPUBLISH_COMMIT=$(cat /tmp/not-the-stamp)", UNRELATED),
+        ("a digest of a file under a name that carries none",
+         "SHA=$(sha256sum package.tar.gz | cut -d' ' -f1)", UNRELATED),
     ])
     return corpus
 
@@ -980,9 +1331,7 @@ class TestOnlyTheStampScriptWritesTheStamp:
         """
         offenders = []
         for label, lines, _is_script in _deploy_sources():
-            for line, reason in _file_offenders(
-                label, lines, git_rules=_git_rules_for(label)
-            ):
+            for line, reason in _file_offenders(label, lines):
                 offenders.append((label, line, reason))
         assert not offenders, (
             "a commit-carrying variable carries a commit the one "
@@ -1083,9 +1432,7 @@ class TestOnlyTheStampScriptWritesTheStamp:
                 'export PUBLISH_COMMIT="$COMMIT"',
             ]),
         ):
-            offenders = _file_offenders(
-                label, lines, git_rules=_git_rules_for(label)
-            )
+            offenders = _file_offenders(label, lines)
             assert not offenders, (
                 f"the product's own legal shape in {label} is flagged: "
                 f"{offenders}. The guard must not flag what the product does."
@@ -1239,6 +1586,273 @@ class TestOnlyTheStampScriptWritesTheStamp:
         assert writers, (
             f"{STAMP_SCRIPT} no longer assigns DEPLOYED_COMMIT; the stamp would "
             "never be written and the offer would have nothing to offer."
+        )
+
+
+class TestTheStampIsExported:
+    """The validated commit has to reach the container through the
+    ENVIRONMENT.
+
+    A variable that is not exported never reaches `docker compose`, so the
+    api would publish NO commit: GET /api/v1/status would answer
+    `commit: null` and the source offer would have nothing to offer.
+    """
+
+    def test_every_deploy_path_that_takes_the_stamp_exports_it(self):
+        """The export has to be a REAL statement, on the line AFTER the one
+        that takes the stamp.
+
+        MEASURED 2026-12-04 (round-4 panel): the rule that existed until
+        then asserted only that SOME line of the file contained both
+        "export" and "PUBLISH_COMMIT", and a COMMENT satisfied it -- the
+        panel's mutant M16 (the `export PUBLISH_COMMIT` line DELETED from
+        update.sh) left the whole nine-suite run GREEN at 293 passed.
+
+        Killing mutation: accept any line that mentions PUBLISH_COMMIT (the
+        rule that was there before), and the panel's M16 goes GREEN again.
+        """
+        offenders = []
+        for label, lines, _is_script in _deploy_sources():
+            reason = _export_offender(label, lines)
+            if reason:
+                offenders.append((label, reason))
+        assert not offenders, (
+            "a deploy path takes the validated commit but does not export it: "
+            f"{offenders}. The commit has to reach the container through the "
+            "environment."
+        )
+
+    def test_a_comment_that_mentions_the_export_is_not_an_export(self):
+        """The shape the panel's M16 left behind.
+
+        The comment in update.sh -- "# (the stamp comes from the exported
+        PUBLISH_COMMIT, and the ops smoke" -- is a COMMENT. It exports
+        nothing.
+        """
+        lines = [
+            "PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh "
+            "--print)",
+            "# (the stamp comes from the exported PUBLISH_COMMIT, and the ops "
+            "smoke test reads it back)",
+            "docker compose up -d --build",
+        ]
+        assert _export_offender(UPDATE_SH, lines), (
+            "a deploy path whose export line is a COMMENT must be caught: the "
+            "variable is never exported, so the api would publish no commit"
+        )
+
+    def test_the_export_rule_catches_a_deleted_export_line(self):
+        """The panel's M16, in miniature."""
+        without_export = [
+            "PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh "
+            "--print)",
+            "docker compose up -d --build",
+        ]
+        assert _export_offender(UPDATE_SH, without_export), (
+            "a deploy path whose export line was deleted must be caught: the "
+            "variable is never exported, so the api would publish no commit"
+        )
+        with_export = [
+            "PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh "
+            "--print)",
+            "export PUBLISH_COMMIT",
+        ]
+        assert not _export_offender(UPDATE_SH, with_export), (
+            f"the product's own two-line shape is flagged: "
+            f"{_export_offender(UPDATE_SH, with_export)}"
+        )
+
+    def test_the_stamp_may_not_be_taken_and_exported_in_one_line(self):
+        """`export X=$(cmd)` returns 0 whatever `cmd` returned.
+
+        MEASURED 2026-12-04 by the reviewer panel: under `set -e` a refused
+        stamp no longer stopped the deploy -- the pre-PR `update.sh` exited
+        1 and aborted the deploy, the one-line-export version exited 0 and
+        printed "UPDATE COMPLETE!".
+        """
+        plain = [
+            "PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh "
+            "--print)",
+        ]
+        assert not _file_offenders(UPDATE_SH, plain), (
+            f"the product's own plain assignment is flagged: "
+            f"{_file_offenders(UPDATE_SH, plain)}"
+        )
+        for line in (
+            "export PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh "
+            "--print)",
+            "local PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh "
+            "--print)",
+        ):
+            assert _file_offenders(UPDATE_SH, [line]), (
+                f"the one-line export {line!r} must be caught: it masks the "
+                "exit status of the refusal"
+            )
+
+
+class TestTheDocumentedDeployPathsAreScanned:
+    """A DOCUMENTED deploy path is a deploy path.
+
+    The operator can paste the block out of the README, so a second
+    implementation hidden in it is a second implementation.
+    """
+
+    def test_the_documented_markdown_deploy_paths_are_scanned(self):
+        """README.md and ops/README.md carry documented deploy paths.
+
+        MEASURED 2026-12-04 (round-4 panel): the guard scanned only the
+        shell scripts and the bash blocks of AGENTS.md, so the panel's
+        mutant M10 -- a stamp assignment added to README.md's documented
+        deploy block -- SURVIVED the whole nine-suite run at 293 passed.
+        """
+        labels = {label for label, _lines, _is_script in _deploy_sources()}
+        for rel in (README_MD, OPS_README_MD):
+            assert any(label.startswith(rel) for label in labels), (
+                f"{rel} is not scanned as a deploy path: {sorted(labels)}"
+            )
+
+    def test_a_stamp_assignment_in_a_documented_deploy_block_is_caught(self):
+        """The panel's M10, in miniature."""
+        lines = [
+            "cp .env.example .env",
+            "DEPLOYED_COMMIT=$(cat /tmp/not-the-stamp)",
+            "docker compose up -d --build",
+        ]
+        label = f"{README_MD} (bash block 1)"
+        assert _file_offenders(label, lines), (
+            "a stamp assignment in a documented deploy block must be caught: "
+            "the stamp lives in exactly one place"
+        )
+
+
+class TestTheGitVerbList:
+    """The list of git verbs that can print a commit."""
+
+    def test_the_list_catches_every_verb_that_prints_a_commit(self):
+        """MEASURED 2026-12-04 (round-4 panel): the list was NOT exhaustive
+        while the comment above it said that it was. The panel's mutant M14
+        -- `git for-each-ref --format='%(objectname)'` -- SURVIVED the
+        whole nine-suite run.
+
+        Killing mutation: delete one verb from COMMIT_PRODUCING_GIT and the
+        panel's M14 goes GREEN again.
+        """
+        for verb in (
+            "rev-parse",
+            "rev-list",
+            "log",
+            "describe",
+            "show",
+            "name-rev",
+            "cat-file",
+            "for-each-ref",
+            "show-ref",
+            "merge-base",
+            "ls-remote",
+            "blame",
+            "cherry",
+            "reflog",
+        ):
+            line = f"SHA=$(git {verb})"
+            assert COMMIT_PRODUCING_GIT.search(line), (
+                f"the git verb {verb!r} prints a commit id and the list does "
+                f"not name it: {line!r}"
+            )
+
+    def test_the_sanctioned_human_check_is_the_only_exemption(self):
+        """MEASURED 2026-12-04 (round-4 panel): the exemption used to be BY
+        FILE, so it hid every git-verb line in AGENTS.md -- the panel's
+        mutants M8 and M9 both SURVIVED the whole nine-suite run because of
+        it. It is BY LINE now.
+
+        Killing mutation: exempt AGENTS.md as a FILE again, and the panel's
+        M8 goes GREEN.
+        """
+        block = f"{AGENTS_MD} (bash block 1)"
+        assert _git_rule_exempt(block, "git log -1 --oneline"), (
+            "the ONE sanctioned human check must stay exempt: it DISPLAYS a "
+            "commit for a human to eyeball, and it assigns nothing"
+        )
+        assert _git_rule_exempt(
+            block,
+            "git log -1 --oneline          # MUST show the expected commit, "
+            "else the pull no-opped",
+        ), (
+            "the sanctioned human check must stay exempt when it carries the "
+            "block's own comment"
+        )
+        assert not _git_rule_exempt(block, "git log -1 --format=%H"), (
+            "the panel's M9 -- the sanctioned check turned into a "
+            "machine-readable one -- must NOT be exempt any more"
+        )
+        assert not _git_rule_exempt(block, "SHA=$(git rev-parse HEAD)"), (
+            "the panel's M8 -- a second implementation added to the manual "
+            "deploy block -- must NOT be exempt"
+        )
+        assert not _git_rule_exempt(UPDATE_SH, "git log -1 --oneline"), (
+            "the exemption does not travel to another deploy path: only the "
+            "AGENTS.md manual block carries the sanctioned human check"
+        )
+
+
+class TestTheCommitShapedRule:
+    """A second implementation does not have to be git."""
+
+    def test_a_commit_from_the_public_api_is_caught(self):
+        """The panel's M17.
+
+        MEASURED 2026-12-04 (round-4 panel): `SHA=$(curl -s
+        https://api.github.com/repos/DiverseInc/DepthSight/commits/main | jq
+        -r .sha)` SURVIVED the whole nine-suite run, because every rule
+        that looked for a second implementation knew only git verbs and two
+        variable names.
+        """
+        for line in (
+            "SHA=$(curl -s https://api.github.com/repos/DiverseInc/DepthSight"
+            "/commits/main | jq -r .sha)",
+            "SHA=$(curl -s https://api.github.com/repos/DiverseInc/DepthSight"
+            "/commits/main | grep -oE '[0-9a-f]{40}' | head -1)",
+            "SHA=$(git for-each-ref --format='%(objectname)' refs/heads/main)",
+        ):
+            assert _commit_shaped_offender(line), (
+                f"a commit-shaped right-hand side must be caught whatever the "
+                f"variable is called: {line!r}"
+            )
+
+    def test_a_legitimate_digest_is_not_caught(self):
+        """The rule has to stay NARROW.
+
+        The false-positive rate over every scanned source in the pristine
+        tree is 0 (see the next test), and these are the shapes that look
+        like a digest: a checksum, a md5, an image digest, a printf format.
+        """
+        for line in (
+            "CHECKSUM=$(sha256sum package.tar.gz | cut -d' ' -f1)",
+            "DIGEST=$(md5sum app.py | cut -d' ' -f1)",
+            'IMAGE="depthsight/api@sha256:9f2c1d0b3a4e5f60718293a4b5c6d7e8f"',
+            "printf '%s\\n' \"$CHECKSUM\"",
+            "REGISTRY_DIGEST=registry.example.com/app:1.2.3",
+        ):
+            assert not _commit_shaped_offender(line), (
+                f"the commit-shaped rule must not trip on a legitimate "
+                f"digest: {line!r}"
+            )
+
+    def test_the_commit_shaped_rule_trips_on_nothing_in_the_pristine_tree(self):
+        """MEASURED 2026-12-04: 0 false positives over every scanned
+        source of the repository -- the shell scripts and the documented
+        deploy blocks of the markdown files.
+        """
+        offenders = []
+        checked = 0
+        for label, lines, _is_script in _deploy_sources():
+            for line in lines:
+                checked += 1
+                if _commit_shaped_offender(line):
+                    offenders.append((label, line))
+        assert not offenders, (
+            f"the commit-shaped rule trips on {len(offenders)} of the {checked} "
+            f"scanned lines: {offenders}. The rule has to stay narrow."
         )
 
 

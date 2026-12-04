@@ -15,18 +15,22 @@ machine-checkable, because the running build never said which commit it was.
 WHY THE AUTOMATIC DEPLOY WAS THE ONE THAT MISSED IT
 ---------------------------------------------------
 There is exactly ONE implementation of the stamp,
-`ops/scripts/record_deployed_commit.sh`, and TWO deploy paths call it:
+`ops/scripts/record_deployed_commit.sh`, and THREE deploy paths call it:
 
   * the MANUAL path (AGENTS.md, the web terminal): it calls the script with
     `--print` and EXPORTS the validated commit, and `docker-compose.yml`
     hands that export to the api service through its `environment:` list;
   * `update.sh` (the one-click installer's updater): the same script, with
-    `--print`, and the same export.
+    `--print`, and the same export;
+  * `ops/scripts/publish_deployed_commit.sh`, which the Elestio CI/CD DEPLOY
+    path runs as its post-deploy hook: the same script, with `--print`, and
+    the same export (`ops/scripts/publish_deployed_commit.sh:129`).
 
-The Elestio CI/CD build path calls NEITHER. MEASURED on the host: the
-UpdateBuild log never mentions the stamp script, and the deployed `.env`
-(4,148 bytes / 141 lines) carries NO `DEPLOYED_COMMIT` line -- while the SAME
-host's stamp script works perfectly when it is called by hand (its log line
+BEFORE THE FIX, the Elestio CI/CD build path called NEITHER the stamp script
+nor `update.sh`. MEASURED on the host: the UpdateBuild log never mentions
+the stamp script, and the deployed `.env` (4,148 bytes / 141 lines) carries
+NO `DEPLOYED_COMMIT` line -- while the SAME host's stamp script works
+perfectly when it is called by hand (its log line
 `DEPLOYED_COMMIT=59fee674a31196235730ab44c97deb5beb754de8` was printed).
 
 THE FIX, AND WHY IT LOOKS LIKE THIS

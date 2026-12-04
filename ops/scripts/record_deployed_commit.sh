@@ -113,7 +113,7 @@ esac
 if [ "$#" -gt 1 ]; then
     echo "record_deployed_commit: too many arguments." >&2
     echo >&2
-    echo "  bash $(basename "$0")            record the commit into .env" >&2
+    echo "  bash $(basename "$0")            record the commit into .env (no deploy path uses this mode any more)" >&2
     echo "  bash $(basename "$0") --print   validate the commit and print it," >&2
     echo "                           writing nothing" >&2
     exit 2

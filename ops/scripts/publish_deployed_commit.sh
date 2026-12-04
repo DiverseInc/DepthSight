@@ -19,8 +19,9 @@
 #
 # There is ONE implementation of the stamp --
 # ops/scripts/record_deployed_commit.sh -- and EVERY deploy path asks it for
-# the commit instead of taking the commit itself. The Elestio CI/CD build
-# path called NEITHER it nor update.sh. MEASURED: the UpdateBuild log never
+# the commit instead of taking the commit itself. BEFORE THE FIX, the
+# Elestio CI/CD build path called NEITHER it nor update.sh -- this script is
+# what it calls now. MEASURED: the UpdateBuild log never
 # mentions the stamp, and the deployed .env (4,148 bytes / 141 lines) carries
 # no DEPLOYED_COMMIT line -- while the SAME host's stamp script works
 # perfectly when it is called by hand (its log line was
@@ -71,9 +72,17 @@
 #
 # So the api's published commit comes from the SHELL and from nowhere else:
 #   * THIS script exports PUBLISH_COMMIT before `docker compose up`;
-#   * the MANUAL deploy path (AGENTS.md) exports it too
-#     (`export PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh
-#     --print)`);
+#   * the MANUAL deploy path (AGENTS.md) exports it too, on TWO SEPARATE
+#     LINES -- an assignment, and then an export of that name:
+#       PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh --print)
+#       export PUBLISH_COMMIT
+#     The one-line form (`export PUBLISH_COMMIT=$(bash
+#     ops/scripts/record_deployed_commit.sh --print)`) is BROKEN: `export
+#     X=$(cmd)` returns 0 whatever `cmd` returned, so under `set -e` a
+#     REFUSED stamp would NOT stop the sequence -- the deploy would carry on
+#     with an empty commit and report success. MEASURED 2026-12-04 by the
+#     review panel: the one-line form exited 0 and printed "UPDATE
+#     COMPLETE!", while the two-line form exited 1 and aborted the deploy.
 #   * `update.sh` (the one-click installer's updater, a DIFFERENT
 #     deployment) exports it as well, right after its own stamp step.
 #

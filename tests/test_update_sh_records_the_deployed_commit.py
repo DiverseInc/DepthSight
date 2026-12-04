@@ -264,12 +264,15 @@ class TestThereIsOneImplementationAndBothPathsCallIt:
         """A bare `./` invocation cannot work: nothing in this repository is
         mode 100755, so on the deploy host it fails with "Permission denied".
 
-        MEASURED 2026-12-04: the invocation now sits inside an export
-        (`export PUBLISH_COMMIT=$(bash ... --print)`), because the stamp has
-        to reach the container through the compose ENVIRONMENT and a value
-        left in `.env` can be answered by a later deploy that never set it.
-        So the assertion is on the INVOCATION inside the line, not on the
-        whole line."""
+        MEASURED 2026-12-04: the invocation now sits on an ASSIGNMENT line
+        (`PUBLISH_COMMIT=$(bash ... --print)`) and the export is the NEXT
+        line (`export PUBLISH_COMMIT`), because the stamp has to reach the
+        container through the compose ENVIRONMENT and a value left in `.env`
+        can be answered by a later deploy that never set it. The two are
+        SEPARATE lines ON PURPOSE: `export X=$(cmd)` returns 0 whatever
+        `cmd` returned, so under `set -e` a REFUSED stamp would NOT stop
+        the sequence. So the assertion is on the INVOCATION inside the
+        line, not on the whole line."""
         call = next(
             line
             for line in script.splitlines()
@@ -377,13 +380,23 @@ class TestThereIsOneImplementationAndBothPathsCallIt:
             "the api service must carry the commit in its environment: list, "
             "or the exported value never reaches the running service"
         )
+        # A COMMENT must not satisfy this. MEASURED 2026-12-04 (review panel
+        # round 4, finding F2): the old assertion looked for a line that
+        # contains "export" AND "PUBLISH_COMMIT", and the COMMENT at
+        # update.sh:166 contains both -- so deleting the real
+        # `export PUBLISH_COMMIT` left the whole suite green, and the api
+        # would have published NO commit on that path, undetected. The export
+        # has to be a STATEMENT.
         exported = [
             line for line in script.splitlines()
-            if "export" in line and "PUBLISH_COMMIT" in line
+            if re.search(
+                r"^\s*export\s+PUBLISH_COMMIT\b", line.split("#", 1)[0]
+            )
         ]
         assert exported, (
-            "update.sh must export PUBLISH_COMMIT, the variable "
-            "docker-compose.yml interpolates for the api"
+            "update.sh must export PUBLISH_COMMIT as a STATEMENT, not in a "
+            "comment: it is the variable docker-compose.yml interpolates for "
+            "the api"
         )
 
 

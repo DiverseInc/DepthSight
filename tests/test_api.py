@@ -29,8 +29,12 @@ async def test_get_status(test_client: AsyncClient):
 # The AGPL-3.0 section 13 offer needs the source of the RUNNING build to be
 # locatable from a public URL, with no human in the loop: the status endpoint
 # publishes the commit the deployment was built from, and the /source offer
-# page turns that value into a download URL. update.sh records the commit in
-# .env, which docker-compose.yml hands to the api service as env_file.
+# page turns that value into a download URL. No deploy path writes the
+# commit into .env any more: the validated commit is EXPORTED as
+# PUBLISH_COMMIT, and docker-compose.yml hands it to the api service
+# through its `environment:` list (`DEPLOYED_COMMIT=${PUBLISH_COMMIT:-}`,
+# docker-compose.yml:121), which beats the `env_file: .env` the same
+# service still reads for every other setting (docker-compose.yml:80).
 DEPLOYED_COMMIT_SHA = "a660767664d8950f4123d9ee53d2ddbbaafcbbc5"
 
 

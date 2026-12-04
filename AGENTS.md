@@ -121,13 +121,32 @@ docker compose exec -T api printenv DEPLOYED_COMMIT || echo "STAMP NOT READABLE 
   which paths have to export the stamp.
   So the paths that deploy this repository are: the Elestio CI/CD pipeline
   (the post-deploy hook), the MANUAL sequence above, `update.sh` (which the
-  installer's cron runs), and `deploy.sh`'s own first install. All of them
-  now EXPORT the stamp; the one-click installer's first deploy publishes no
-  commit until the next one, because there is nothing to publish before the
-  checkout exists. A host deployed from this repository runs THIS
-  repository's `update.sh`, whose stamp refuses unless the DECLARED origin
-  is this repository's public one
-  (`ops/scripts/record_deployed_commit.sh:117-160`).
+  installer's cron runs), `deploy.sh`'s own first install, and the two
+  DOCUMENTED host commands that deploy this repository by hand (README.md's
+  "Manual / Local Docker" block and ops/README.md's ops sidecar deploy).
+  Three of them EXPORT the stamp and three publish NO commit:
+  - EXPORTS it, so the api publishes the commit: the Elestio CI/CD pipeline
+    (the post-deploy hook, `ops/scripts/publish_deployed_commit.sh`), the
+    MANUAL sequence above, and `update.sh`. README.md's "Manual Update via
+    CLI" block (`sudo bash /opt/depthsight/update.sh`, README.md:237-238)
+    runs `update.sh`, so it is that SAME path and not a seventh one;
+  - publishes NO commit: `deploy.sh`'s own first install (the compose call
+    at `deploy.sh:270`), README.md's "Manual / Local Docker" block (`cp
+    .env.example .env` then `docker compose up -d --build`,
+    README.md:243-246), and ops/README.md's ops sidecar deploy (`docker
+    compose build ops` then `docker compose up -d ops`,
+    ops/README.md:19-23). None of the three exports `PUBLISH_COMMIT`, so
+    compose resolves `DEPLOYED_COMMIT=${PUBLISH_COMMIT:-}` to the empty
+    string and the api publishes NO commit -- no commit rather than a wrong
+    commit. `deploy.sh`'s first install is NOT excluded because the checkout
+    does not exist yet: it clones the repository at `deploy.sh:123` and runs
+    compose at `deploy.sh:270`, so the checkout DOES exist -- a fresh clone
+    of `main` whose only addition is the gitignored `.env` -- and the stamp
+    script would have accepted it. That path simply never asks for the
+    stamp.
+  A host deployed from this repository runs THIS repository's `update.sh`,
+  whose stamp refuses unless the DECLARED origin is this repository's
+  public one (`ops/scripts/record_deployed_commit.sh:156-212`).
 
 - **`bash ops/scripts/record_deployed_commit.sh --print` is not optional.** It
   validates the commit and REFUSES a dirty checkout, and it WRITES NOTHING:
