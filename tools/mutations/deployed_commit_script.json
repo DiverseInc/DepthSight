@@ -253,6 +253,49 @@
     "    owner pastes into the Elestio terminal and where a refused stamp",
     "    MUST stop the deploy. Killed by",
     "    test_the_same_shape_is_an_offender_in_the_manual_block.",
+    "ROUND 7 (the round-6 panel's three findings, measured 2026-12-05 at 332 passed)",
+    "----------------------------------------------------------------------",
+    "All three were GUARD-COVERAGE gaps, and each is closed by a mutant below",
+    "that goes RED.",
+    "",
+    "AE the documented post-deploy hook masks its own failure (`; exit 0`). The",
+    "    policy had EXACTLY ONE defender -- the product test in",
+    "    tests/test_the_deployed_commit_is_published_by_the_ci_deploy.py -- and the",
+    "    panel DELETED that test and the whole nine-suite run stayed GREEN, so the",
+    "    policy was one deleted assertion away from being lost. The rule now",
+    "    lives in the guard as well. Killed by",
+    "    test_a_hook_that_ends_in_exit_0_is_caught and by",
+    "    test_no_rule_trips_on_the_pristine_tree.",
+    "AF a second implementation in a ROOT-LEVEL file with NO extension (the",
+    "    panel's N2). The scope was shaped by the EXTENSION, so the file was",
+    "    never read at all: the RULES would have flagged the content and the",
+    "    SCOPE never looked at the file. The scope is now BY KIND. Killed by",
+    "    test_a_root_level_file_without_an_extension_is_a_deploy_source and by",
+    "    test_no_rule_trips_on_the_pristine_tree.",
+    "AG a second implementation in an extensionless file under ops/ that is not",
+    "    under ops/scripts/ (the panel's N6: ops/deploy_hook). Same gap, same",
+    "    fix. Killed by",
+    "    test_a_file_under_ops_without_an_extension_is_a_deploy_source and by",
+    "    test_no_rule_trips_on_the_pristine_tree.",
+    "",
+    "ROUND 8 (the README quickstart, 2026-12-05)",
+    "---------------------------------------------------",
+    "AH the README quickstart's stamp sequence is transplanted into the AGENTS.md",
+    "    manual block. The manual block UPDATES a running site, so a refused",
+    "    stamp MUST stop it -- and only the FIRST STARTS (the installer and the",
+    "    README quickstart) may continue without one. Killed by",
+    "    test_the_same_shape_in_the_manual_block_is_an_offender and by",
+    "    test_no_rule_trips_on_the_pristine_tree.",
+    "AI the README quickstart block is transplanted into update.sh. Same reason,",
+    "    same rule. Killed by test_the_same_shape_in_update_sh_is_an_offender and",
+    "    by test_no_rule_trips_on_the_pristine_tree.",
+    "",
+    "THE NEEDLES OF V AND Z WERE RE-POINTED on 2026-12-05: they used to match",
+    "the README quickstart's OLD two-line body, which the product change (the",
+    "quickstart now takes the stamp itself) removes -- a needle that no longer",
+    "matches is a SKIP, and a skip is not a pass. They now match the FENCE and",
+    "the first line of the block, which both the old and the new body carry.",
+    "",
     "Run with:  python tools/mutation_harness.py tools/mutations/deployed_commit_script.json",
     "NEVER run concurrently with a test run or tools/review_fanout.py -- both will",
     "read a file that is mid-mutation and report on code that does not exist."
@@ -389,8 +432,8 @@
     {
       "label": "V (the panel's M10'): a stamp assignment is added to README.md's documented deploy block",
       "file": "README.md",
-      "needle": "cp .env.example .env\ndocker compose up -d --build\n",
-      "replace": "cp .env.example .env\nDEPLOYED_COMMIT=$(cat /tmp/not-the-stamp)\ndocker compose up -d --build\n"
+      "needle": "```bash\ncp .env.example .env\n",
+      "replace": "```bash\ncp .env.example .env\nDEPLOYED_COMMIT=$(cat /tmp/not-the-stamp)\n"
     },
     {
       "label": "W (the panel's M14'): the commit is read with a git verb the guard's list did not name",
@@ -413,8 +456,8 @@
     {
       "label": "Z (the round-5 panel's N11): README.md's documented deploy block is re-fenced as ```sh, so a bash-only fence reader could not see it",
       "file": "README.md",
-      "needle": "```bash\ncp .env.example .env\ndocker compose up -d --build\n```\n",
-      "replace": "```sh\ncp .env.example .env\nDEPLOYED_COMMIT=$(cat /tmp/not-the-stamp)\ndocker compose up -d --build\n```\n"
+      "needle": "```bash\ncp .env.example .env\n",
+      "replace": "```sh\ncp .env.example .env\nDEPLOYED_COMMIT=$(cat /tmp/not-the-stamp)\n"
     },
     {
       "label": "AA (the round-5 panel's N14, before the export): a commit is read from the public repository's BRANCHES API and parsed with grep",
@@ -439,6 +482,36 @@
       "file": "AGENTS.md",
       "needle": "PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh --print)",
       "replace": "set +e\nPUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh --print)"
+    },
+    {
+      "label": "AE (the round-6 panel's G1): the documented post-deploy hook masks its own failure, so the pipeline reports SUCCESS for a deploy that published no commit",
+      "file": "AGENTS.md",
+      "needle": "cd /opt/app/depthsight && bash ops/scripts/publish_deployed_commit.sh",
+      "replace": "cd /opt/app/depthsight && bash ops/scripts/publish_deployed_commit.sh; exit 0"
+    },
+    {
+      "label": "AF (the round-6 panel's N2): a second implementation is planted in a ROOT-LEVEL file with NO extension -- the scope used to be shaped by the extension, so the file was never read at all",
+      "file": "VERSION",
+      "needle": "0.4.0\n",
+      "replace": "DEPLOYED_COMMIT=$(git rev-parse HEAD)\n"
+    },
+    {
+      "label": "AG (the round-6 panel's N6): a second implementation is planted in an extensionless file under ops/ that is not under ops/scripts/ -- the scope used to stop at ops/scripts/",
+      "file": "ops/Dockerfile",
+      "needle": "CMD [\"bash\", \"/opt/ops/loop.sh\"]\n",
+      "replace": "DEPLOYED_COMMIT=$(git rev-parse HEAD)\nCMD [\"bash\", \"/opt/ops/loop.sh\"]\n"
+    },
+    {
+      "label": "AH (2026-12-05): the README quickstart's stamp sequence is transplanted into the AGENTS.md manual block, which UPDATES a running site and must therefore abort on a refused stamp",
+      "file": "AGENTS.md",
+      "needle": "PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh --print)",
+      "replace": "set +e\nPUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh --print)\nexport PUBLISH_COMMIT\nset -e\n"
+    },
+    {
+      "label": "AI (2026-12-05): the README quickstart block is transplanted into update.sh, which UPDATES a running site and must therefore abort on a refused stamp",
+      "file": "update.sh",
+      "needle": "PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh --print)\nexport PUBLISH_COMMIT\n",
+      "replace": "cp .env.example .env\nset +e\nPUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh --print)\nexport PUBLISH_COMMIT\nset -e\ndocker compose up -d --build\n"
     }
   ]
 }

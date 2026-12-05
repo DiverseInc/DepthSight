@@ -242,10 +242,16 @@ sudo bash /opt/depthsight/update.sh
 
 ```bash
 cp .env.example .env
+set +e
+PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh --print)
+export PUBLISH_COMMIT
+set -e
 docker compose up -d --build
 ```
 
 Before using this outside a local throwaway setup, replace all `change_me_*` secrets in `.env`, especially the Redis ACL passwords and API/JWT/encryption keys.
+
+The three lines between `set +e` and `set -e` publish the commit this checkout is running, so the api names it in `/api/v1/status` and the source offer points at the exact tree you are running. A first start must not die because of that stamp, so a refusal is tolerated here and only here: the site then publishes no commit, which is the truth, and says so.
 
 After startup:
 

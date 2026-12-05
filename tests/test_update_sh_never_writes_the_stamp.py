@@ -148,6 +148,30 @@ mutant that goes RED.
        and the shape of a git object id itself, so the PARSER no longer
        decides whether the commit is seen.
 
+WHAT CHANGED ON 2026-12-05, ROUND 7 (THE PANEL'S THREE FINDINGS)
+----------------------------------------------------------------
+The round-6 panel measured three mutants that SURVIVED the whole nine-suite
+run at 332 passed. All three were GUARD-COVERAGE gaps -- holes in what the
+guard LOOKS AT, not defects in the product -- and each is closed here by a
+mutant that goes RED.
+
+  G1   the post-deploy hook's policy had EXACTLY ONE defender: the product
+       test `test_the_hook_does_not_mask_its_failure` in
+       tests/test_the_deployed_commit_is_published_by_the_ci_deploy.py. The
+       panel REMOVED that test and the whole nine-suite run stayed GREEN at
+       332 passed -- so "the documented hook may not mask its failure" was
+       ONE deleted assertion away from being lost. The rule is HERE now
+       (`_hook_mask_offender`): a line that runs the publish script may not
+       turn its exit status into a zero.
+  G2   the scope did not reach a ROOT-LEVEL file with NO extension: the
+       panel's mutant N2 (a second implementation in a root-level `deploy`)
+       left the nine-suite run GREEN at 332 passed. The RULES would have
+       flagged that content; the SCOPE never looked at the file.
+  G3   the same for a file under `ops/` that is not under `ops/scripts/`:
+       the panel's mutant N6 (`ops/deploy_hook`) also left the run GREEN.
+       The scope is now BY KIND, not by extension -- see
+       `_deploy_source_files`.
+
 AND THE CONTRACT THAT CHANGED WITH THEM (2026-12-04, the owner's decision)
 
 The one-click installer (deploy.sh) now TAKES the stamp, and it takes it in
@@ -168,10 +192,38 @@ commit -- the truth, never a wrong one -- and ends with a non-zero status.
 On update.sh and in the AGENTS.md manual block the opposite holds: a refused
 stamp must ABORT the deploy. So the rule below is EXACTLY that distinction:
 a deploy path that takes the stamp may not run the stamp step with errexit
-off -- EXCEPT the installer, which is exempt by name (INSTALLER_SH) and by
-nothing else.
+off -- EXCEPT the FIRST STARTS, which are exempt BY NAME and by nothing
+else (SURVIVES_A_REFUSED_STAMP: the one-click installer, and -- since
+2026-12-05 -- the README quickstart, which starts the api from a fresh clone
+and carries the SAME contract for the SAME reason).
 
-WHAT IS NOT ENFORCED HERE, AND WHERE IT IS ENFORCED
+WHAT CHANGED ON 2026-12-05, ROUND 8 (THE README QUICKSTART)
+-----------------------------------------------------------
+The gpt-oss casting family found a path that started the api and published
+NO commit: the README's "Manual / Local Docker" quickstart. It is now being
+FIXED (the product change is the README's, not this file's): the quickstart
+takes the stamp itself, in the shape
+
+    cp .env.example .env
+    set +e
+    PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh --print)
+    export PUBLISH_COMMIT
+    set -e
+    docker compose up -d --build
+
+so a deployment done from the README publishes the commit too. That shape
+is the INSTALLER's shape -- the stamp step with errexit OFF -- and this file
+has to ALLOW it in that one documented place, or the nine-suite run goes RED
+on a tree that is right.
+
+So the exemption is now an EXPLICIT LIST of the FIRST STARTS, each with its
+documented reason and, for the README, the MARKER that says "this block
+starts the api service". It is NOT a blanket hole: every other deploy path
+-- update.sh and the AGENTS.md manual block in particular -- still has to
+ABORT on a refused stamp, and the two mutants that transplant the README's
+shape into them stay RED.
+
+WHAT IS NOW ENFORCED HERE, AND WHERE IT IS ENFORCED ELSEWHERE
 
 The post-deploy hook's exit status. OWNER'S DECISION 2026-12-04 ("Yes, red
 badge"): a deploy that finishes without publishing the commit must report
@@ -179,13 +231,23 @@ FAILED, so the documented hook may not swallow the publish script's failure.
 
 The `_masks_the_exit_status` rule enforces the ONE-LINE export shape on the
 stamp step (`export X=$(cmd)` returns 0 whatever `cmd` returned). It does NOT
-reach a `; exit 0` on a LATER hook line, and this file does not police that
-either -- MEASURED 2026-12-04, the commit this file was written against
-(6fb6202) still carries the OLD hook (`... publish_deployed_commit.sh; exit
-0`) in AGENTS.md, so a rule here would make the nine-suite run RED on the
-pristine tree. The policy is pinned by the product test that asserts the
-hook command does NOT end in `exit 0`
-(tests/test_the_deployed_commit_is_published_by_the_ci_deploy.py).
+reach a `; exit 0` on a LATER hook line -- so a SECOND rule does
+(`_hook_mask_offender`): a line that runs the publish script may not turn
+its exit status into a zero.
+
+MEASURED 2026-12-05: the tree this file is written against (2af708d) NO
+LONGER carries the OLD hook. AGENTS.md:255 documents
+`cd /opt/app/depthsight && bash ops/scripts/publish_deployed_commit.sh` with
+NO `; exit 0`, and the only other mention of that script in AGENTS.md is
+PROSE (line 132), not a command. So the rule can live here, and the
+nine-suite run stays GREEN on the pristine tree.
+
+Until 2026-12-05 the policy had EXACTLY ONE defender: the product test
+`test_the_hook_does_not_mask_its_failure` in
+tests/test_the_deployed_commit_is_published_by_the_ci_deploy.py. MEASURED by
+the round-6 panel: that test DELETED, the whole nine-suite run stayed GREEN
+at 332 passed. The policy is still asserted by that product test, and it is
+now asserted HERE as well -- by the file that owns the deploy paths.
 
 WHAT THIS FILE CLAIMS, AND HOW FAR THAT IS PROVEN
 --------------------------------------------------
@@ -259,12 +321,48 @@ PUBLISH_SCRIPT = "ops/scripts/publish_deployed_commit.sh"
 # A script without an extension is still a script the operator can run.
 OPS_SCRIPTS_DIR = "ops/scripts"
 
+# The directory that holds this repository's OPERATOR-RUNNABLE files.
+#
+# MEASURED 2026-12-05 (round-6 panel): the scope reached the `*.sh` files
+# and `ops/scripts/`, so a file under `ops/` that is not under `ops/scripts/`
+# and has no `.sh` extension was invisible to the WHOLE suite -- the panel's
+# mutant N6 (`ops/deploy_hook`, a second implementation) left the nine-suite
+# run at 332 passed. `ops/` is where this repository keeps the files the
+# operator and the scheduler RUN, so everything under it is read as a shell
+# program unless it is a known NON-SHELL type (see `NON_SHELL_SUFFIXES`).
+OPS_DIR = "ops"
+
+# The NON-SHELL types under `ops/`:
+#   * markdown -- a documentation file. It is read through its FENCED SHELL
+#     BLOCKS (the prose around a deploy block is not code that can run), so
+#     it must not be read as a program a second time;
+#   * a DOTFILE -- a pattern list, not a program.
+#
+# WHAT IS DELIBERATELY NOT EXCLUDED, AND WHY: the container build files
+# (`Dockerfile`). A `RUN` line is an image build instruction, not a deploy
+# path -- but a Dockerfile is a file with NO EXTENSION, and rule 4 of the
+# scope reads those as shell programs. Excluding it BY NAME would be a hole
+# the next extensionless file could walk into, and the MEASURED
+# false-positive count over the pristine tree is 0, which is what keeps the
+# direction honest.
+NON_SHELL_SUFFIXES = (".md",)
+
 # The cron file: a shell-command file with NO extension, which the deploy
 # paths' scheduler reads (it is what runs the smoke test and the backup
 # every night). It is the only extensionless shell file in the repository,
 # and a second implementation planted in it would publish a commit that the
 # one implementation never validated.
 CRONTAB = "ops/crontab"
+
+# The two files the widened scope (2026-12-05) added to the scan that the
+# scope WALKS: the root-level VERSION file and the ops/ container build
+# file. Both are named here and read BY PATH, for the reason the cron file
+# is: the observability analysis attributes a file to a test only when the
+# test READS it addressed BY PATH -- a file yielded by `os.walk` is
+# attributed to nothing. A mutant filed against either of them is therefore
+# observable by this file, which is in the mutation spec's pytest_target.
+VERSION_FILE = "VERSION"
+OPS_DOCKERFILE = "ops/Dockerfile"
 # Read BY PATH, so that the observability analysis can attribute the file to
 # this test: a path that is only known at RUNTIME -- a file yielded by
 # os.walk -- is NOT attributed to a specific file.
@@ -282,11 +380,57 @@ CRONTAB_PATH = REPO_ROOT / CRONTAB
 # publishes NO commit -- the truth, never a wrong one -- and says so loudly
 # and ends with a non-zero status.
 #
-# The exemption is for THIS rule ONLY, and only for the installer: every
-# other rule (the hand-over, the export, the commit shapes) still applies to
-# deploy.sh, and the deploy paths that MUST abort on a refusal (update.sh and
-# the AGENTS.md manual block) are not exempt at all.
 INSTALLER_SH = "deploy.sh"
+
+# The deploy paths whose contract is to SURVIVE a refused stamp, with the
+# DOCUMENTED reason and the MARKER that says "this is the FIRST START".
+#
+# WHY THE README QUICKSTART IS IN THE LIST (2026-12-05): the site's own
+# README tells the operator to start the api from a FRESH CLONE, and the
+# quickstart now takes the stamp itself:
+#
+#     cp .env.example .env
+#     set +e
+#     PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh --print)
+#     export PUBLISH_COMMIT
+#     set -e
+#     docker compose up -d --build
+#
+# On `main` the stamp script succeeds and the api publishes the commit. On
+# any other branch it REFUSES (the commit is not on the public main, or the
+# tree is dirty), and then the site publishes NO commit -- the truth -- and
+# the quickstart must NOT abort and leave the operator with nothing running.
+# That is the SAME contract as the installer, for the SAME reason: it is a
+# FIRST START.
+#
+# THE LIST IS EXPLICIT AND BY PURPOSE -- it is not a blanket hole:
+#   * deploy.sh  -- the one-click installer (no marker: the installer is the
+#                   first start wherever it runs);
+#   * README.md  -- the "Manual / Local Docker" quickstart, and ONLY the
+#                   block that STARTS the api service (the marker). Every
+#                   other README block is judged like any other deploy path.
+#
+# EVERY OTHER deploy path MUST abort on a refused stamp -- update.sh and the
+# AGENTS.md manual block in particular -- and the mutants that transplant the
+# README quickstart's shape into them (AH and AI) stay RED.
+#
+# The exemption is for THIS rule ONLY: every other rule (the hand-over, the
+# export, the commit shapes) still applies to these paths, so a SECOND
+# implementation inside the README quickstart is still caught.
+SURVIVES_A_REFUSED_STAMP = (
+    (
+        INSTALLER_SH,
+        "the one-click installer: a fresh box must not be killed by a "
+        "stamp refusal",
+        None,
+    ),
+    (
+        README_MD,
+        "the README quickstart: a fresh clone must not be killed by a stamp "
+        "refusal",
+        "docker compose up",
+    ),
+)
 
 # The ONE public repository the stamp script will accept as `origin`. The
 # sandbox rewrites it onto a local bare repository with an insteadOf rule,
@@ -352,6 +496,55 @@ _STAMP_VALUE_RE = re.compile(
 STAMP_OUTPUT = "$(bash " + STAMP_SCRIPT + " --print)"
 
 
+def _is_non_shell_type(name):
+    """Whether this file under `ops/` is a known NON-SHELL type.
+
+    Markdown is read through its FENCED SHELL BLOCKS (the prose around a
+    deploy block talks about the stamp and is not code that can run), and a
+    dotfile is a pattern list, not a program.
+    """
+    return name.startswith(".") or name.endswith(NON_SHELL_SUFFIXES)
+
+
+def _is_deploy_source(rel, name):
+    """Whether this file is a deploy path the rules have to judge.
+
+    THE SCOPE AS RULES (MEASURED 2026-12-05, round-6 panel): the scope used
+    to be shaped by the EXTENSION (`*.sh`) plus one directory
+    (`ops/scripts/`), so TWO kinds of file were invisible to the WHOLE
+    suite -- the panel's mutants N2 and N6 both left the nine-suite run
+    GREEN at 332 passed:
+
+      * N2  a ROOT-LEVEL file with NO extension (for example a root-level
+           `deploy`): the RULES would have flagged the content and the
+           SCOPE never looked at the file;
+      * N6  the same in `ops/deploy_hook`: extensionless, under `ops/`, but
+           not under `ops/scripts/`.
+
+    So the scope is now BY KIND. A file is a deploy source when it is:
+
+      1. a shell script -- `*.sh`, wherever it lives;
+      2. under `ops/scripts/` -- EVERY file there, whatever it is called;
+      3. under `ops/` and NOT a known non-shell type -- that directory
+         holds the files the operator and the scheduler RUN;
+      4. a file with NO extension, anywhere -- a file with no extension can
+         only be a script the operator runs or a data file, and the rules
+         have to be able to see either.
+
+    Rules 2, 3 and 4 ADD files to the scope. None of them REMOVES one, so
+    the scope stays STRICTLY WIDER than the one it replaces.
+    """
+    if name.endswith(".sh"):
+        return True
+    if rel.startswith(OPS_SCRIPTS_DIR + "/"):
+        return True
+    if rel.startswith(OPS_DIR + "/") and not _is_non_shell_type(name):
+        return True
+    if "." not in name:
+        return True
+    return False
+
+
 def _deploy_source_files(root=None):
     """Every file that can hold a deploy path, whatever its extension.
 
@@ -368,26 +561,35 @@ def _deploy_source_files(root=None):
       * `ops/crontab` is added by name below (it is read by path, so the
         observability analysis can attribute it).
 
+    MEASURED 2026-12-05 (round-6 panel): rules 3 and 4 of `_is_deploy_source`
+    were added, because the panel's mutants N2 (a root-level file with no
+    extension) and N6 (`ops/deploy_hook`) left the whole nine-suite run
+    GREEN at 332 passed.
+
     What is deliberately NOT in the scope, and why:
 
       * `docker-compose.yml` -- it is YAML, not a shell program, and it
         carries the product's own interpolation (`DEPLOYED_COMMIT=${PUBLISH_
         COMMIT:-}`), which the shell rules would judge as a stamp
         assignment. Reading it as shell would flag the product itself;
-      * the Dockerfiles -- a `RUN` line is an image build instruction, not
-        a deploy path of this repository;
       * the CI workflows -- this repository's CI runs the tests; it does
-        not deploy.
+        not deploy;
+      * the markdown files -- they are read through their FENCED SHELL
+        BLOCKS instead, because the PROSE around a deploy block talks about
+        the stamp and is not code that can run.
 
-    A file under `ops/scripts/` that is NOT shell would be read as shell.
-    That is the SAFE direction: a rule that misses a file cannot see what
-    is in it, and the false-positive measurement over the pristine tree
-    (0 over every scanned line) is what keeps the direction honest.
+    A file under `ops/` that is NOT shell would be read as shell, and so
+    would a file with no extension (a legal text, a version file, a
+    container build file). That is the SAFE direction: a rule that misses a
+    file cannot see what is in it, and the false-positive measurement over
+    the pristine tree (0 over every scanned line) is what keeps the
+    direction honest.
 
-    Killing mutation: go back to the `*.sh` glob (and drop the cron file),
-    and the panel's mutant N3 -- a second implementation in
-    `ops/scripts/publish_commit` -- goes GREEN again, and
-    test_a_file_without_a_shell_extension_is_a_deploy_source fails.
+    Killing mutation: go back to the `*.sh` glob (and drop rules 3 and 4),
+    and the panel's mutants N2 and N6 -- a second implementation in a
+    root-level `deploy` and in `ops/deploy_hook` -- go GREEN again, and
+    test_a_root_level_file_without_an_extension_is_a_deploy_source and
+    test_a_file_under_ops_without_an_extension_is_a_deploy_source fail.
     """
     base = Path(root) if root is not None else REPO_ROOT
     for dirpath, dirnames, filenames in os.walk(base):
@@ -395,7 +597,11 @@ def _deploy_source_files(root=None):
         for name in sorted(filenames):
             path = Path(dirpath) / name
             rel = path.relative_to(base).as_posix()
-            if name.endswith(".sh") or rel.startswith(OPS_SCRIPTS_DIR + "/"):
+            if rel == CRONTAB:
+                # Read BY NAME in `_deploy_sources`, so that the
+                # observability analysis can attribute it to this test.
+                continue
+            if _is_deploy_source(rel, name):
                 yield path
 
 
@@ -820,6 +1026,70 @@ def _masks_the_exit_status(line, name):
     return re.search(pattern, line) is not None
 
 
+# The post-deploy hook: the command the pipeline runs after a deploy.
+#
+# OWNER'S DECISION 2026-12-04 ("Yes, red badge"): a deploy that finishes
+# without publishing the commit must report FAILED, so the documented hook
+# may not swallow the publish script's failure.
+#
+# MEASURED 2026-12-05 (round-6 panel): this policy had EXACTLY ONE
+# defender -- the product test `test_the_hook_does_not_mask_its_failure` in
+# tests/test_the_deployed_commit_is_published_by_the_ci_deploy.py. The
+# panel REMOVED that test and the whole nine-suite run stayed GREEN at 332
+# passed, so the policy was ONE deleted assertion away from being lost. It
+# is defended HERE now, by the file that owns the deploy paths.
+#
+# THE MASKING SHAPES, and why each one is named:
+#   `; exit 0` / `|| exit 0`  the status is replaced by a zero. This is the
+#                             shape the owner's decision names;
+#   `|| true` / `; true`      the status is replaced by a no-op's zero;
+#   `|| :` / `; :`            the same, with the POSIX no-op;
+#   a trailing `&`            the command is BACKGROUNDED, so its status is
+#                             discarded and the shell reports zero.
+#
+# WHAT IS DELIBERATELY NOT NAMED, and why:
+#   * `; exit 1` -- it makes the pipeline report FAILED, which IS the
+#     policy; it would only turn a good deploy red;
+#   * `; exit $?` -- it PASSES the status on, so nothing is masked.
+#
+# Killing mutation: drop the `exit 0` alternative, and the panel's hook
+# mutant goes GREEN again, and test_a_hook_that_ends_in_exit_0_is_caught
+# fails.
+_HOOK_MASK_RE = re.compile(
+    # a masking operator that ENDS the hook command
+    r"(?:;\s*|\|\|\s*)\s*(?:exit\s+0\b|true\b|:(?:\s|$))\s*$"
+    # a masking operator that FOLLOWS the publish script right away
+    r"|" + re.escape(PUBLISH_SCRIPT)
+    + r"\s*(?:;\s*|\|\|\s*)\s*(?:exit\s+0\b|true\b|:(?:\s|$))"
+    # the command BACKGROUNDED
+    r"|&\s*$"
+)
+
+
+def _hook_mask_offender(rel, line):
+    """Why this hook command masks its own failure, or None.
+
+    A line that runs the publish script hands the pipeline its exit status.
+    If the line throws that status away, the pipeline reports SUCCESS for a
+    deploy that published no commit -- the thing the owner's decision
+    ("Yes, red badge") forbids.
+
+    The inline comment is stripped FIRST, so that a line that MENTIONS the
+    forbidden shape in a comment cannot buy itself an offender -- and so
+    that a comment cannot hide a real one either.
+    """
+    if PUBLISH_SCRIPT not in line:
+        return None
+    code = _strip_inline_comment(line).strip()
+    if not _HOOK_MASK_RE.search(code):
+        return None
+    return (
+        "the post-deploy hook masks the publish script's failure: the "
+        "pipeline would report SUCCESS for a deploy that published no "
+        "commit (owner's decision, 2026-12-04: 'Yes, red badge')"
+    )
+
+
 def _assignment_offender(lines, line):
     """Why this line is an offender, or None when the line is allowed.
 
@@ -999,6 +1269,25 @@ def _stamp_step_index(lines):
     return None
 
 
+def _survives_a_refused_stamp(rel, lines):
+    """The documented reason this deploy path may continue without a stamp,
+    or None when it may not.
+
+    The exemption is EXPLICIT and BY PURPOSE: each entry names the FILE, the
+    reason the path is a FIRST START, and the MARKER that says so. A path
+    that is not in the list has no exemption at all -- and the marker keeps
+    the README's exemption to the ONE block that starts the api service.
+    """
+    for name, reason, marker in SURVIVES_A_REFUSED_STAMP:
+        if not (rel == name or rel.startswith(name + " ")):
+            continue
+        if marker is None:
+            return reason
+        if any(marker in line for line in lines):
+            return reason
+    return None
+
+
 def _stamp_refusal_offender(rel, lines):
     """Why a refused stamp cannot stop this deploy path, or None.
 
@@ -1013,17 +1302,17 @@ def _stamp_refusal_offender(rel, lines):
       * AROUND it -- `set +e` turns errexit off for the stamp step, so the
         refusal no longer stops the deploy.
 
-    The ONE exception is the one-click installer (deploy.sh): a fresh box
-    must not be killed by a stamp refusal. See INSTALLER_SH.
+    The exceptions are the FIRST STARTS, and they are NAMED: the one-click
+    installer, and the README quickstart. See SURVIVES_A_REFUSED_STAMP.
 
     MEASURED 2026-12-04: 0 offenders over every scanned source of the
     pristine tree with the installer exempted, and the neutralising shape is
     caught in update.sh and in the AGENTS.md manual block.
 
     Killing mutation: accept the neutralising shape everywhere (or exempt
-    every file), and the mutants AC and AD go GREEN again.
+    every file), and the mutants AC, AD, AH and AI go GREEN again.
     """
-    if rel == INSTALLER_SH:
+    if _survives_a_refused_stamp(rel, lines):
         return None
     index = _stamp_step_index(lines)
     if index is None:
@@ -1060,6 +1349,9 @@ def _file_offenders(rel, lines):
         if reason:
             offenders.append((line, reason))
         reason = _commit_shaped_offender(line)
+        if reason:
+            offenders.append((line, reason))
+        reason = _hook_mask_offender(rel, line)
         if reason:
             offenders.append((line, reason))
     # The FILE-level rule: the stamp step of a deploy path that must abort
@@ -2589,6 +2881,293 @@ class TestTheStampRefusalMustAbortTheDeploy:
             )
 
 
+class TestTheHookDoesNotMaskItsFailure:
+    """The post-deploy hook may not mask the publish script's failure.
+
+    OWNER'S DECISION 2026-12-04 ("Yes, red badge"): a deploy that finishes
+    without publishing the commit must report FAILED.
+
+    MEASURED 2026-12-05 (round-6 panel): this policy had EXACTLY ONE
+    defender -- the product test `test_the_hook_does_not_mask_its_failure`
+    in tests/test_the_deployed_commit_is_published_by_the_ci_deploy.py. The
+    panel REMOVED that test and the whole nine-suite run stayed GREEN at
+    332 passed, so the policy was one deleted assertion away from being
+    lost. It is defended HERE now.
+    """
+
+    THE_HOOK = (
+        "cd /opt/app/depthsight && bash ops/scripts/publish_deployed_commit.sh"
+    )
+
+    def _offenders(self, line):
+        return _file_offenders(f"{AGENTS_MD} (shell block 2)", [line])
+
+    def test_the_products_own_hook_command_is_allowed(self):
+        offenders = self._offenders(self.THE_HOOK)
+        assert not offenders, (
+            "the product's own documented hook command must be allowed: "
+            f"{offenders}"
+        )
+
+    def test_a_hook_that_ends_in_exit_0_is_caught(self):
+        offenders = self._offenders(self.THE_HOOK + "; exit 0")
+        assert offenders, (
+            "a hook that ends in `; exit 0` masks the publish script's "
+            "failure: the pipeline would report SUCCESS for a deploy that "
+            "published no commit"
+        )
+
+    def test_a_hook_that_swallows_the_failure_with_or_true_is_caught(self):
+        offenders = self._offenders(self.THE_HOOK + " || true")
+        assert offenders, (
+            "a hook that swallows the failure with `|| true` masks the "
+            "publish script's failure just as `; exit 0` does"
+        )
+
+    def test_a_backgrounded_hook_is_caught(self):
+        offenders = self._offenders(self.THE_HOOK + " &")
+        assert offenders, (
+            "a backgrounded hook discards the publish script's exit status: "
+            "the pipeline would report SUCCESS for a deploy that published "
+            "no commit"
+        )
+
+    def test_a_hook_that_keeps_the_status_is_allowed(self):
+        """What is NOT masking must stay allowed."""
+        for suffix in ("", "; exit $?", " && echo published"):
+            offenders = self._offenders(self.THE_HOOK + suffix)
+            assert not offenders, (
+                f"a hook that keeps the publish script's exit status must be "
+                f"allowed, and {suffix!r} is not masking it: {offenders}"
+            )
+
+    def test_the_documented_hook_in_agents_md_is_not_an_offender(self):
+        """The rule reaches the REAL command the repository documents."""
+        hooks = [
+            line
+            for block in _shell_blocks_of(REPO_ROOT / AGENTS_MD)
+            for line in block
+            if PUBLISH_SCRIPT in line
+        ]
+        assert hooks, "AGENTS.md does not document the hook command"
+        for line in hooks:
+            offenders = _file_offenders(AGENTS_MD, [line])
+            assert not offenders, (
+                "the hook command AGENTS.md documents must not mask its own "
+                f"failure: {offenders} ({line!r})"
+            )
+
+    def test_a_hook_in_a_script_is_caught_too(self):
+        """The rule is not a markdown rule: it is a deploy-path rule."""
+        offenders = _file_offenders(
+            "ops/scripts/publish_deployed_commit.sh",
+            [self.THE_HOOK + "; exit 0"],
+        )
+        assert offenders, (
+            "a hook command in a deploy SCRIPT must be caught as well"
+        )
+
+
+class TestTheScopeCoversTheFilesWithoutAnExtension:
+    """A deploy path can live in a file with NO extension, anywhere.
+
+    MEASURED 2026-12-05 (round-6 panel): two mutants SURVIVED the whole
+    nine-suite run at 332 passed:
+
+      N2  a second implementation in a ROOT-LEVEL file with no extension
+          (for example a root-level `deploy`);
+      N6  the same in `ops/deploy_hook` -- extensionless, under `ops/`, but
+          not under `ops/scripts/`.
+
+    The RULES would have flagged the content; the SCOPE never looked at the
+    files.
+    """
+
+    SECOND_IMPLEMENTATION = (
+        "#!/bin/bash\n"
+        "SHA=$(curl -s https://api.github.com/repos/O/R/branches/main"
+        " | grep -oE '[0-9a-f]{40}' | head -1)\n"
+    )
+
+    def _found(self, tmp_path):
+        return {
+            path.relative_to(tmp_path).as_posix()
+            for path in _deploy_source_files(tmp_path)
+        }
+
+    def test_a_root_level_file_without_an_extension_is_a_deploy_source(self, tmp_path):
+        """The panel's N2."""
+        mutant = tmp_path / "deploy"
+        mutant.write_text(self.SECOND_IMPLEMENTATION, encoding="utf-8")
+        found = self._found(tmp_path)
+        assert "deploy" in found, (
+            "a root-level file with NO extension is invisible to the guard: "
+            f"{sorted(found)}"
+        )
+        offenders = _file_offenders("deploy", _executable_lines(mutant))
+        assert offenders, (
+            "a second implementation in a root-level file with no extension "
+            "must be caught: the scope sees the file, so the rules must "
+            "judge it"
+        )
+
+    def test_a_file_under_ops_without_an_extension_is_a_deploy_source(self, tmp_path):
+        """The panel's N6."""
+        ops = tmp_path / "ops"
+        ops.mkdir(parents=True)
+        mutant = ops / "deploy_hook"
+        mutant.write_text(self.SECOND_IMPLEMENTATION, encoding="utf-8")
+        found = self._found(tmp_path)
+        assert "ops/deploy_hook" in found, (
+            "a file under ops/ with NO extension is invisible to the guard: "
+            f"{sorted(found)}"
+        )
+        offenders = _file_offenders("ops/deploy_hook", _executable_lines(mutant))
+        assert offenders, (
+            "a second implementation in an extensionless file under ops/ "
+            "must be caught: the scope sees the file, so the rules must "
+            "judge it"
+        )
+
+    def test_a_markdown_file_under_ops_is_read_as_prose_not_as_a_program(self, tmp_path):
+        """Markdown is read through its fenced shell blocks, not as a program."""
+        ops = tmp_path / "ops"
+        ops.mkdir(parents=True)
+        (ops / "NOTES.md").write_text(
+            "DEPLOYED_COMMIT=$(cat /tmp/not-the-stamp)\n", encoding="utf-8"
+        )
+        found = self._found(tmp_path)
+        assert "ops/NOTES.md" not in found, (
+            "a markdown file must not be read as a shell program: "
+            f"{sorted(found)}"
+        )
+
+    def test_the_newly_scoped_files_are_read_by_path(self):
+        """The widened scope's files are read BY PATH.
+
+        MEASURED 2026-12-05: the observability analysis attributes a file to
+        a test only when the test READS it addressed BY PATH -- a file
+        yielded by `os.walk` is attributed to nothing, and a mutant filed
+        against a file that no test in the spec's pytest_target observes
+        would SURVIVE for a filing reason, which reads as a hole in the
+        product. So the two files the scope walks are read by path here.
+        """
+        version = (REPO_ROOT / VERSION_FILE).read_text(encoding="utf-8")
+        ops_dockerfile = (REPO_ROOT / "ops" / "Dockerfile").read_text(
+            encoding="utf-8"
+        )
+        assert version.strip(), f"{VERSION_FILE} must not be empty"
+        assert ops_dockerfile.strip(), f"{OPS_DOCKERFILE} must not be empty"
+
+    def test_the_scope_is_the_named_set_of_rules(self):
+        """The scope is a RULE, and the rule is pinned in both directions."""
+        assert set(NON_SHELL_SUFFIXES) == {".md"}, (
+            f"the non-shell suffix set changed: {sorted(NON_SHELL_SUFFIXES)}"
+        )
+        for rel, name, expected in (
+            ("deploy.sh", "deploy.sh", True),
+            ("ops/scripts/publish_commit", "publish_commit", True),
+            ("ops/deploy_hook", "deploy_hook", True),
+            ("deploy", "deploy", True),
+            ("VERSION", "VERSION", True),
+            ("ops/README.md", "README.md", False),
+            ("ops/.dockerignore", ".dockerignore", False),
+            ("docker-compose.yml", "docker-compose.yml", False),
+            ("tests/test_update_sh_never_writes_the_stamp.py", "x.py", False),
+            ("tools/mutations/deployed_commit_script.json", "x.json", False),
+        ):
+            assert _is_deploy_source(rel, name) is expected, (
+                f"{rel} is {'in' if expected else 'out of'} the scope, and "
+                "that is not what the rule says"
+            )
+
+
+class TestTheFirstStartsMaySurviveARefusedStamp:
+    """The exemption is EXPLICIT, BY PURPOSE, and NARROW.
+
+    MEASURED 2026-12-05 (the gpt-oss casting family): the README's
+    "Manual / Local Docker" quickstart started the api with NO stamp, so a
+    deployment done that way published NO commit. It is now FIXED by the
+    product: the quickstart takes the stamp itself, in the installer's
+    shape. This file has to ALLOW that shape in that one documented place,
+    and to keep forbidding it everywhere else.
+    """
+
+    # The shape the README quickstart carries (2026-12-05).
+    README_QUICKSTART = [
+        "cp .env.example .env",
+        "set +e",
+        "PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh --print)",
+        "export PUBLISH_COMMIT",
+        "set -e",
+        "docker compose up -d --build",
+    ]
+
+    def test_the_readme_quickstart_shape_is_allowed(self):
+        offenders = _file_offenders(
+            f"{README_MD} (shell block 3)", self.README_QUICKSTART
+        )
+        assert not offenders, (
+            "the README quickstart must be allowed to continue without a "
+            f"stamp: {offenders}. It is the FIRST START of a site from a "
+            "fresh clone -- the same contract as the installer."
+        )
+
+    def test_the_same_shape_in_update_sh_is_an_offender(self):
+        offenders = _file_offenders(UPDATE_SH, self.README_QUICKSTART)
+        assert offenders, (
+            "the README quickstart's shape in update.sh must be caught: "
+            "update.sh UPDATES a running site, so a refused stamp has to "
+            "stop it"
+        )
+
+    def test_the_same_shape_in_the_manual_block_is_an_offender(self):
+        offenders = _file_offenders(
+            f"{AGENTS_MD} (shell block 1)", self.README_QUICKSTART
+        )
+        assert offenders, (
+            "the README quickstart's shape in the AGENTS.md manual block "
+            "must be caught: the manual block UPDATES a running site, so a "
+            "refused stamp has to stop it"
+        )
+
+    def test_the_exemption_list_is_the_named_one(self):
+        """The exemption is a NAMED list, not a blanket hole."""
+        names = [name for name, _reason, _marker in SURVIVES_A_REFUSED_STAMP]
+        assert names == [INSTALLER_SH, README_MD], (
+            "the list of deploy paths that may survive a refused stamp "
+            f"changed: {names}"
+        )
+
+    def test_the_readme_exemption_is_narrow(self):
+        """Only the README block that STARTS the api is exempt."""
+        offenders = _file_offenders(
+            f"{README_MD} (shell block 3)",
+            [
+                "set +e",
+                "PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh "
+                "--print)",
+                "export PUBLISH_COMMIT",
+                "set -e",
+            ],
+        )
+        assert offenders, (
+            "a README block that does NOT start the api service is not a "
+            "first start, so it must not be exempt"
+        )
+
+    def test_the_exemption_does_not_cover_the_other_rules(self):
+        """The exemption is for the errexit rule ONLY: a second
+        implementation in the README quickstart is still caught."""
+        lines = list(self.README_QUICKSTART)
+        lines.insert(2, "DEPLOYED_COMMIT=$(cat /tmp/not-the-stamp)")
+        offenders = _file_offenders(f"{README_MD} (shell block 3)", lines)
+        assert offenders, (
+            "the README quickstart may continue without a stamp, but it may "
+            "NOT compute the commit itself"
+        )
+
+
 class TestTheWidenedScopeStillTripsOnNothing:
     """The widened scope must not make the guard noisy.
 
@@ -2612,3 +3191,34 @@ class TestTheWidenedScopeStillTripsOnNothing:
             f"the scan covers only {checked} lines; the measurement is too "
             "small to mean anything"
         )
+
+    def test_the_scope_reaches_the_files_it_was_widened_to(self):
+        """The scope is not only WIDER -- it REACHES the files the round-6
+        panel's mutants N2 and N6 were hidden in.
+
+        MEASURED 2026-12-05: these two files are in the scope today, and
+        NEITHER of them was in it before (the old scope was `*.sh` plus
+        `ops/scripts/` plus the cron file plus the markdown fences), so a
+        mutant that puts a second implementation into either of them is
+        caught now and was invisible before.
+        """
+        labels = {label for label, _lines, _is_script in _deploy_sources()}
+        for rel in ("VERSION", "ops/Dockerfile"):
+            assert rel in labels, (
+                f"{rel} is not scanned as a deploy source: {sorted(labels)}"
+            )
+
+    def test_the_widened_scope_adds_files_and_removes_none(self):
+        """The scope is STRICTLY WIDER: every file the old scope saw is
+        still in it, and the new rules ADD files."""
+        for rel, name in (
+            ("deploy.sh", "deploy.sh"),
+            ("update.sh", "update.sh"),
+            ("ops/loop.sh", "loop.sh"),
+            ("ops/scripts/smoke-test.sh", "smoke-test.sh"),
+            ("ops/scripts/publish_commit", "publish_commit"),
+        ):
+            assert _is_deploy_source(rel, name), (
+                f"{rel} was in the scope before this change and is not in it "
+                "now: the scope must only ever grow"
+            )
