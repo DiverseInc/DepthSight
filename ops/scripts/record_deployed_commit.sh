@@ -15,9 +15,13 @@
 #    instead of leaving it to chance.
 #
 # 2. The commit has to reach the running service with no human in the loop.
-#    docker-compose.yml gives the `api` service `env_file: .env`, so a
-#    DEPLOYED_COMMIT line written into .env travels WITH the container and
-#    comes back out of GET /api/v1/status as the `commit` field.
+#    docker-compose.yml gives the `api` service the commit in its
+#    `environment:` list (`DEPLOYED_COMMIT=${PUBLISH_COMMIT:-}`), so the
+#    EXPORTED value travels WITH the container and comes back out of
+#    GET /api/v1/status as the `commit` field. MEASURED 2026-12-04 with
+#    `docker compose config`: `environment:` beats `env_file:`, and the
+#    interpolated variable is one that no file can hold -- so a stamp left
+#    in `.env` can never be the commit the api publishes.
 #
 # AND WHY THE PUBLISHED CHECK IS AS NARROW AS IT IS (measured 2026-11-09,
 # review panel on PR #64, finding F1 raised by 3 of 6 engines):
@@ -64,8 +68,56 @@
 # repository is mode 100644 (there is not one 100755 file in it), so the file
 # is not executable after a checkout and `./...` fails with "Permission
 # denied" on the deploy host -- silently leaving the commit unstamped.
+#
+# THE TWO MODES (both run the SAME validation)
+# ----------------------------------------------
+#   (no argument)  record the commit into .env. NO DEPLOY PATH USES THIS
+#                  MODE ANY MORE (MEASURED 2026-12-04): the manual path,
+#                  `update.sh` and the pipeline hook all ask for `--print`
+#                  and EXPORT the value, because a stamp in `.env` outlives
+#                  the deploy that wrote it -- a later deploy that does not
+#                  set the variable would publish the OLD commit.
+#   --print        validate the same commit and PRINT it, writing NOTHING.
+#                  This is what every deploy path uses.
+#
+# `--print` exists for the AUTOMATIC (CI/CD) deploy. MEASURED 2026-12-03 on
+# the live host: Elestio OWNS `.env` there, and when a lifecycle hook changes
+# that file Elestio takes its "Creating .env file" path and dies on its own
+# `chmod -i` ("unexpected argument '-i' found") -- the build fails in 6-7
+# seconds. Three UpdateBuilds were lost to exactly that. So the automatic
+# path asks this script for the commit instead of writing it anywhere, and
+# hands it to the running container through the compose ENVIRONMENT.
+#
+# `--print` is NOT a way around a refusal: every check below runs in every
+# mode, and a refusal is still a refusal with a non-zero exit status.
 
 set -euo pipefail
+
+# --- what this invocation is for ---------------------------------------------
+MODE="record"
+case "${1:-}" in
+    "")
+        ;;
+    --print)
+        MODE="print"
+        ;;
+    *)
+        echo "record_deployed_commit: unknown argument ${1}." >&2
+        echo >&2
+        echo "  bash $(basename "$0")            record the commit into .env (no deploy path uses this mode any more)" >&2
+        echo "  bash $(basename "$0") --print   validate the commit and print it," >&2
+        echo "                           writing nothing" >&2
+        exit 2
+        ;;
+esac
+if [ "$#" -gt 1 ]; then
+    echo "record_deployed_commit: too many arguments." >&2
+    echo >&2
+    echo "  bash $(basename "$0")            record the commit into .env (no deploy path uses this mode any more)" >&2
+    echo "  bash $(basename "$0") --print   validate the commit and print it," >&2
+    echo "                           writing nothing" >&2
+    exit 2
+fi
 
 if ! git rev-parse --git-dir >/dev/null 2>&1; then
     echo "record_deployed_commit: this is not inside a git repository." >&2
@@ -348,6 +400,20 @@ if [ ! -f "$ENV_FILE" ]; then
     echo "  deployment that stops." >&2
     echo "  NOT A SINGLE FILE HAS BEEN CHANGED." >&2
     exit 1
+fi
+
+# --- --print: answer with the commit, write nothing -------------------------
+# The AUTOMATIC (CI/CD) deploy cannot use the recording below: on that host
+# Elestio owns .env, and a lifecycle hook that changes it kills the build in
+# 6-7 seconds (MEASURED 2026-12-03: three UpdateBuilds lost that way). So the
+# automatic path asks this script for the validated commit and hands it to the
+# running container through the compose environment instead.
+#
+# stdout is the sha and NOTHING else: the caller captures it. Every refusal
+# above still goes to stderr, and still exits non-zero.
+if [ "$MODE" = "print" ]; then
+    printf '%s\n' "$DEPLOYED_COMMIT"
+    exit 0
 fi
 
 # --- record the commit, idempotently ----------------------------------------

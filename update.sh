@@ -76,25 +76,44 @@ git reset --hard origin/main
 find . -type f -name "*.sh" -exec sed -i 's/\r$//' {} +
 find . -type f -name "Caddyfile" -exec sed -i 's/\r$//' {} +
 
-# 3b. Record the commit this deployment is built from.
+# 3b. Take the commit this deployment is built from.
 #
 # The AGPL-3.0 section 13 offer has to point at the source of the RUNNING
 # version, and that version's commit has to be locatable from a public URL
-# with no human in the loop. .env is what docker-compose.yml hands to the
-# api service as env_file, so the value written there travels WITH the
-# container and comes back out of GET /api/v1/status as the `commit` field.
+# with no human in the loop.
 #
-# It is written BEFORE the build on purpose: if the build fails, no new
+# The value is EXPORTED, not written into .env. MEASURED 2026-12-04 with
+# `docker compose config`: Compose resolves an interpolated ${VAR} from the
+# shell environment FIRST and from the project .env file SECOND, so a stamp
+# LEFT IN .env is picked up by a later deploy that does not set the
+# variable -- and the api would publish a commit it is NOT running. The
+# variable docker-compose.yml interpolates is PUBLISH_COMMIT, a name nothing
+# writes into .env, and `environment:` beats `env_file:` for the same key,
+# so the api's published commit comes from the shell and from nowhere else.
+#
+# It is taken BEFORE the build on purpose: if the build fails, no new
 # container is created, the old container keeps running and keeps reporting
-# the OLD commit -- which is the truth. Writing it after the build would
-# leave .env claiming a commit that is not what is serving.
+# the OLD commit -- which is the truth. Taking it after the build would
+# leave the container claiming a commit that is not what is serving.
 #
 # The logic lives in ONE place -- ops/scripts/record_deployed_commit.sh --
 # because the manual deploy in AGENTS.md must do exactly the same thing. It
 # also refuses a checkout that is not the committed tree: the image is built
 # from the Docker build context, so a checkout with local changes would put
 # code in the running containers that is not in the published source.
-bash ops/scripts/record_deployed_commit.sh
+#
+# `--print` asks that one implementation for the validated commit and writes
+# NOTHING, so no deploy path leaves a stamp in .env any more.
+#
+# The assignment and the export are SEPARATE lines ON PURPOSE. MEASURED
+# 2026-12-04: `export X=$(cmd)` returns 0 whatever `cmd` returned, so under
+# `set -e` a REFUSED stamp would no longer stop this script -- the deploy
+# would carry on with an empty commit and report success. A plain
+# assignment does abort. The panel measured both shapes end to end: the
+# pre-PR script exited 1 and aborted the deploy, the one-line export exited
+# 0 and said "UPDATE COMPLETE!".
+PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh --print)
+export PUBLISH_COMMIT
 
 # 4. Rebuild and Restart
 echo -e "${BLUE}[*] Rebuilding and restarting containers (this may take a few minutes)...${NC}"
@@ -107,8 +126,7 @@ fi
 
 # 4a. The api container is RE-CREATED, not merely left running.
 #
-# docker-compose.yml gives the api service `env_file: .env`, and a
-# container's environment is fixed when the container is CREATED --
+# A container's environment is fixed when the container is CREATED --
 # `docker compose up -d --build` does not re-create a container whose image
 # id did not change (a bot-only change, or a build the cache reused). The
 # api would then keep publishing the PREVIOUS DEPLOYED_COMMIT while the
@@ -116,7 +134,7 @@ fi
 # AGPL offer names would not contain the running code.
 #
 # --force-recreate builds nothing: it re-creates the container so that it
-# picks up the stamp that was just written into .env.
+# picks up the stamp that was just exported into the environment.
 docker compose up -d --no-deps --force-recreate api
 
 # 4b. caddy is RESTARTED, unconditionally, and only then is the offer checked.
@@ -141,12 +159,13 @@ sleep 3
 echo -e "${BLUE}[*] Verifying the AGPL source offer is reachable...${NC}"
 PUBLIC_BASE_URL=""
 if [ -f .env ]; then
-    # `tr -d '\r'` is not optional here, and it matches the two sibling .env
-    # reads in this same script (the DEPLOYED_COMMIT read below) and the one in
-    # ops/scripts/smoke-test.sh: a .env may carry CRLF line endings, the stamp
-    # script preserves whatever endings a .env already has, and a trailing \r
-    # inside a URL breaks the request -- the offer would then be reported as
-    # a certificate failure when the certificate is fine.
+    # `tr -d '\r'` is not optional here: a .env may carry CRLF line endings,
+    # and a trailing \r inside a URL breaks the request -- the offer would
+    # then be reported as a certificate failure when the certificate is fine.
+    # MEASURED 2026-12-04: this is now the ONLY .env read in this script
+    # (the stamp comes from the exported PUBLISH_COMMIT, and the ops smoke
+    # test reads the stamp from its own environment), so there are no
+    # sibling reads left to match.
     PUBLIC_BASE_URL=$(grep -E '^PUBLIC_BASE_URL=' .env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\r' || true)
 fi
 PUBLIC_BASE_URL="${PUBLIC_BASE_URL:-https://depthsight.diverseinc.net}"
@@ -262,18 +281,16 @@ echo -e "${GREEN}[+] Source offer is live at $PUBLIC_BASE_URL/source${NC}"
 # whose archive does not resolve is a LOUD failure: the offer is promising
 # a file that is not there.
 source_archive_is_available() {
-    local commit url code tmp stamp_key
+    local commit url code tmp
     commit=""
-    # The .env key the stamp script writes. update.sh READS the stamp here
-    # (to fetch the archive the offer names) and never WRITES it: the
-    # stamping lives in ops/scripts/record_deployed_commit.sh, and nowhere
-    # else.
-    stamp_key="DEPLOYED_COMMIT"
-    if [ -f .env ]; then
-        commit=$(grep -E "^${stamp_key}=" .env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\r' | tr -d '"' | tr -d "'" || true)
-    fi
+    # The stamp is the one THIS deploy published: update.sh exported it
+    # (PUBLISH_COMMIT) and docker-compose.yml hands it to the api through
+    # `environment:`, so the value the running service carries is this one.
+    # update.sh never writes the stamp anywhere: the stamping lives in
+    # ops/scripts/record_deployed_commit.sh, and nowhere else.
+    commit="${PUBLISH_COMMIT:-}"
     if [ -z "$commit" ]; then
-        echo "SKIP: no DEPLOYED_COMMIT in .env, so there is no source archive to fetch"
+        echo "SKIP: no DEPLOYED_COMMIT was published, so there is no source archive to fetch"
         return 0
     fi
     url="https://github.com/DiverseInc/DepthSight/archive/${commit}.tar.gz"

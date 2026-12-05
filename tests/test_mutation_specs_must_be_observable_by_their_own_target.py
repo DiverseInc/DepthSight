@@ -203,11 +203,17 @@ ALLOWLIST = (
     (
         "deployed_commit_script.json",
         "R2 cannot hold across SPECS: `ops/scripts/record_deployed_commit.sh` "
-        "is also read by `tests/test_update_sh_never_writes_the_stamp.py`, "
-        "which guards a DIFFERENT defect in the same script (that only the "
-        "stamp script may assign DEPLOYED_COMMIT). This spec's own target "
-        "already holds both tests that kill its mutants. R1 (coverage) holds.",
-        "2026-11-09",
+        "is observed by `tests/test_the_deployed_commit_is_published_by_the_"
+        "ci_deploy.py` (it reads the script's bytes), which guards a DIFFERENT "
+        "defect in the same script (that the CI/CD deploy path publishes the "
+        "commit), while this spec guards the stamp script itself. MEASURED "
+        "2026-12-04 (review panel round 4): this spec's own target was "
+        "WIDENED to hold `tests/test_update_sh_never_writes_the_stamp.py` and "
+        "`tests/test_update_sh_records_the_deployed_commit.py` as well, which "
+        "guard two further defects in the same file -- so the tests that "
+        "observe the mutants sit INSIDE the target and R2 still cannot hold. "
+        "R1 (coverage) holds.",
+        "2026-12-04",
     ),
     (
         "dockerignore_tracked_files.json",
@@ -271,7 +277,7 @@ ALLOWLIST = (
 
 # Bump this when the allowlist changes: a change to it is a REVIEW, not a
 # side effect of editing the rule.
-ALLOWLIST_LAST_REVIEWED = "2026-11-11"
+ALLOWLIST_LAST_REVIEWED = "2026-12-04"
 
 ALLOWLIST_NAMES = tuple(name for name, _reason, _date in ALLOWLIST)
 

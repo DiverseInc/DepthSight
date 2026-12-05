@@ -51,10 +51,15 @@ def _load_app_version() -> str:
 
 APP_VERSION = os.getenv("APP_VERSION", _load_app_version())
 
-# The commit the running deployment was built from. The deploy script records
-# it in .env, which docker-compose.yml hands to the api service as env_file,
-# so the value travels with the container and is published here -- unauthenticated
-# -- for the AGPL-3.0 section 13 offer to point at.
+# The commit the running deployment was built from. The deploy path EXPORTS
+# it (PUBLISH_COMMIT) and docker-compose.yml hands it to the api service
+# through its `environment:` list (`DEPLOYED_COMMIT=${PUBLISH_COMMIT:-}`),
+# so the value travels with the container and is published here --
+# unauthenticated -- for the AGPL-3.0 section 13 offer to point at.
+#
+# MEASURED 2026-12-04 with `docker compose config`: `environment:` beats
+# `env_file:`, and the interpolated variable is one that no file can hold,
+# so a stamp left in `.env` can never be the commit published here.
 APP_COMMIT = (os.getenv("DEPLOYED_COMMIT") or "").strip() or None
 
 logger = logging.getLogger(__name__)

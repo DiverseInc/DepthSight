@@ -143,8 +143,13 @@ def _drive_update_sh(env_lines: list, archive_code: str, archive_body: str) -> d
     """Run the REAL archive check of update.sh against a stubbed GitHub.
 
     The function is lifted out of `update.sh` verbatim and run in a
-    throwaway directory that holds a real `.env`, so the `.env` parsing, the
-    URL, the status check and the size check are all the script's own.
+    throwaway directory that holds a real `.env`, so the URL, the status
+    check and the size check are all the script's own.
+
+    MEASURED 2026-12-04: the stamp reaches the running service through the
+    SHELL (the compose entry interpolates PUBLISH_COMMIT), so the gate reads
+    the commit from the environment. The `.env` is still written, because
+    update.sh reads the other settings (PUBLIC_BASE_URL) from it.
     """
     function = _extract_function(
         UPDATE_SH.read_text(encoding="utf-8"), "source_archive_is_available"
@@ -154,6 +159,9 @@ def _drive_update_sh(env_lines: list, archive_code: str, archive_body: str) -> d
         env = "printf '%s\\n' " + " ".join(
             "'" + line.replace("'", "'\\''") + "'" for line in env_lines
         ) + " > .env\n"
+        env += "".join(
+            "export %s\n" % line.replace("'", "'\\''") for line in env_lines
+        )
 
     body = (
         "set -u\n"
@@ -184,7 +192,7 @@ class TestTheDeployGateFetchesTheArchive:
     def test_it_asks_for_the_archive_of_the_stamped_commit(self):
         """The URL the offer names is the thing that has to be requested."""
         result = _drive_update_sh(
-            [f"DEPLOYED_COMMIT={STAMPED_COMMIT}"], "200", "tarball-bytes"
+            [f"PUBLISH_COMMIT={STAMPED_COMMIT}"], "200", "tarball-bytes"
         )
         assert result["rc"] == 0, result["stdout"] + result["stderr"]
         assert result["requests"] == [ARCHIVE_URL.format(commit=STAMPED_COMMIT)], (
@@ -195,7 +203,7 @@ class TestTheDeployGateFetchesTheArchive:
     def test_an_archive_that_is_not_there_fails_the_gate(self):
         """A 404 is the case the whole promise rests on."""
         result = _drive_update_sh(
-            [f"DEPLOYED_COMMIT={STAMPED_COMMIT}"], "404", "Not Found"
+            [f"PUBLISH_COMMIT={STAMPED_COMMIT}"], "404", "Not Found"
         )
         assert result["rc"] != 0, (
             "the deploy gate accepted an archive that does not exist: "
@@ -206,7 +214,7 @@ class TestTheDeployGateFetchesTheArchive:
         """A gate that fails without saying why sends the operator hunting
         in the wrong place."""
         result = _drive_update_sh(
-            [f"DEPLOYED_COMMIT={STAMPED_COMMIT}"], "404", "Not Found"
+            [f"PUBLISH_COMMIT={STAMPED_COMMIT}"], "404", "Not Found"
         )
         assert result["rc"] != 0
         assert "404" in result["stdout"], (
@@ -219,7 +227,7 @@ class TestTheDeployGateFetchesTheArchive:
 
     def test_an_empty_archive_fails_the_gate(self):
         """A 200 with no bytes is not an archive."""
-        result = _drive_update_sh([f"DEPLOYED_COMMIT={STAMPED_COMMIT}"], "200", "")
+        result = _drive_update_sh([f"PUBLISH_COMMIT={STAMPED_COMMIT}"], "200", "")
         assert result["rc"] != 0, (
             "the deploy gate accepted an EMPTY archive: " + result["stdout"]
         )
@@ -267,6 +275,13 @@ def _drive_smoke_test(env_lines: list, archive_code: str, archive_body: str) -> 
         ) + " > env\n"
     else:
         env = ": > env\n"
+    # MEASURED 2026-12-04: the smoke test reads the stamp from its OWN
+    # environment -- the same source the api publishes from, because the api
+    # reads its own environment. The fixture file is still written, so the
+    # test holds whichever way the script resolves the value.
+    exported = "".join(
+        "export %s\n" % line.replace("'", "'\\''") for line in env_lines
+    )
 
     body = (
         "set -u\n"
@@ -288,7 +303,7 @@ def _drive_smoke_test(env_lines: list, archive_code: str, archive_body: str) -> 
         "export STATE_DIR=\"$WORK/state\"\n"
         "export PUBLIC_BASE_URL=\"https://example.invalid\"\n"
         "export POSTGRES_PASSWORD=\"secret\"\n"
-        "export DEPLOYED_COMMIT=\"\"\n"
+        + exported +
         "export DEPLOY_ENV_FILE=\"$WORK/env\"\n"
         "bash smoke-test.sh\n"
         "echo \"RC=$?\"\n"
