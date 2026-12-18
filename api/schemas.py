@@ -1903,7 +1903,7 @@ class TradingViewWebhookInfo(BaseModel):
 
 class AIChatRequest(BaseModel):
     text_prompt: str
-    session_id: str
+    session_id: str = Field(..., min_length=1, max_length=36, description="AI Co-Pilot chat session id.")
     backtest_id: Optional[str] = None
     history: Optional[List[Dict[str, str]]] = None
     strategy_json: Optional[Dict[str, Any]] = None
@@ -1936,7 +1936,7 @@ class AIChatMessageBase(BaseModel):
 
 
 class AIChatMessageCreate(AIChatMessageBase):
-    session_id: str
+    session_id: str = Field(..., min_length=1, max_length=36, description="AI chat message session id.")
 
 
 class AIChatMessage(AIChatMessageBase):
@@ -1949,7 +1949,7 @@ class AIChatMessage(AIChatMessageBase):
 
 
 class AIChatInitSessionRequest(BaseModel):
-    session_id: str
+    session_id: str = Field(..., min_length=1, max_length=36, description="AI chat session id to initialize.")
     initial_message: str
 
 
