@@ -1,0 +1,114 @@
+{
+  "_comment": [
+    "Mutants that put the 5xx raw-exception disclosure BACK.",
+    "",
+    "THE DEFECT THIS PINS",
+    "--------------------",
+    "api/depthsight_api.py -> http_exception_handler_custom returned",
+    "{\"error\": exc.detail, \"detail\": None} for EVERY status code. A route",
+    "doing `raise HTTPException(status_code=500, detail=str(e))` therefore",
+    "shipped raw exception text to the client. The measured worst case is",
+    "api/routes/discovery.py:162-171, where a broad `except Exception` wraps",
+    "db.commit() and raises HTTPException(500,",
+    "detail=f\"Failed to create genetic run: {str(e)}\"), which can carry the",
+    "SQL statement, table and column names, and bound parameters (including",
+    "the caller's prompt).",
+    "",
+    "THE FIX",
+    "-------",
+    "http_exception_handler_custom sanitizes status_code >= 500: it logs the",
+    "real detail server-side with a generated reference id (error_id) and",
+    "returns a generic message plus that reference id. 4xx responses keep the",
+    "old shape byte-for-byte, and the Starlette default handler (which serves",
+    "404/405) is untouched. The Exception handler is already sanitized and",
+    "stays so.",
+    "",
+    "REGISTRATION PICTURE (verified by introspecting app.exception_handlers)",
+    "----------------------------------------------------------------------",
+    "  fastapi.exceptions.HTTPException -> http_exception_handler_custom",
+    "  starlette.exceptions.HTTPException -> FastAPI default http_exception_handler",
+    "  builtins.Exception -> validation_exception_handler",
+    "  slowapi.errors.RateLimitExceeded -> _rate_limit_exceeded_handler",
+    "  api/routes/gamification.py:general_exception_handler_custom is imported",
+    "  but NOT registered; it is latent code, not relied on here.",
+    "",
+    "THE MUTANTS",
+    "-----------",
+    "  M1  the 5xx sanitization branch is disabled, so 500s return exc.detail",
+    "      again;",
+    "  M2  the 5xx branch puts exc.detail back into the response body;",
+    "  M3  the 5xx branch stops logging the real detail (only the reference id",
+    "      is logged);",
+    "  M4  the 5xx branch stops returning the reference id;",
+    "  M5  the 4xx branch changes shape (breaks the exact 401 body);",
+    "  M6  the @app.exception_handler(HTTPException) decorator is removed, so",
+    "      the handler is never registered (the registration trap);",
+    "  M7  the 5xx threshold is widened to >= 400, so 4xx messages change;",
+    "  M8  the unhandled-exception handler puts str(exc) back into the body;",
+    "  M9  the unhandled-exception handler stops logging the real detail.",
+    "",
+    "Every needle below is asserted unique in its target file. BASELINE FIRST:",
+    "tests/test_5xx_error_response_sanitization.py must be GREEN before a",
+    "mutant means anything. Run with:",
+    "  python tools/mutation_harness.py tools/mutations/http_exception_5xx_sanitization.json",
+    "NEVER run concurrently with a test run or tools/review_fanout.py."
+  ],
+  "pytest_target": "tests/test_5xx_error_response_sanitization.py",
+  "timeout_s": 900,
+  "mutations": [
+    {
+      "label": "M1: the 5xx sanitization branch is disabled, so a 500 HTTPException discloses exc.detail again",
+      "file": "api/depthsight_api.py",
+      "needle": "    if exc.status_code >= 500:\n        error_id = uuid.uuid4().hex\n        logger.error(\n            \"HTTP %s (error_id=%s) on %s %s: %s\",\n            exc.status_code,\n            error_id,\n            request.method,\n            request.url.path,\n            exc.detail,\n        )\n        return JSONResponse(\n            status_code=exc.status_code,\n            content={\n                \"error\": \"Internal Server Error\",\n                \"detail\": \"An unexpected error occurred. Quote the reference id when you contact support.\",\n                \"error_id\": error_id,\n            },\n        )",
+      "replace": "    if False:  # MUTANT: 5xx sanitization removed\n        pass"
+    },
+    {
+      "label": "M2: the 5xx branch puts exc.detail back into the response body",
+      "file": "api/depthsight_api.py",
+      "needle": "                \"detail\": \"An unexpected error occurred. Quote the reference id when you contact support.\",",
+      "replace": "                \"detail\": exc.detail,"
+    },
+    {
+      "label": "M3: the 5xx branch stops logging the real detail, so the error is neither disclosed NOR diagnosable",
+      "file": "api/depthsight_api.py",
+      "needle": "        logger.error(\n            \"HTTP %s (error_id=%s) on %s %s: %s\",\n            exc.status_code,\n            error_id,\n            request.method,\n            request.url.path,\n            exc.detail,\n        )",
+      "replace": "        logger.error(\n            \"HTTP %s (error_id=%s) on %s %s\",\n            exc.status_code,\n            error_id,\n            request.method,\n            request.url.path,\n        )"
+    },
+    {
+      "label": "M4: the 5xx branch stops returning the reference id, so support cannot correlate the log",
+      "file": "api/depthsight_api.py",
+      "needle": "                \"error_id\": error_id,",
+      "replace": "                # MUTANT: reference id removed from the response"
+    },
+    {
+      "label": "M5: the 4xx branch changes shape, breaking the exact 401 body",
+      "file": "api/depthsight_api.py",
+      "needle": "    return JSONResponse(\n        status_code=exc.status_code, content={\"error\": exc.detail, \"detail\": None}\n    )",
+      "replace": "    return JSONResponse(\n        status_code=exc.status_code, content={\"detail\": exc.detail}\n    )"
+    },
+    {
+      "label": "M6: the @app.exception_handler(HTTPException) decorator is removed, so the custom handler is never registered (registration trap)",
+      "file": "api/depthsight_api.py",
+      "needle": "@app.exception_handler(HTTPException)\nasync def http_exception_handler_custom(request, exc: HTTPException):",
+      "replace": "async def http_exception_handler_custom(request, exc: HTTPException):"
+    },
+    {
+      "label": "M7: the sanitization threshold is widened to >= 400, so 4xx responses are altered",
+      "file": "api/depthsight_api.py",
+      "needle": "    if exc.status_code >= 500:\n        error_id = uuid.uuid4().hex",
+      "replace": "    if exc.status_code >= 400:\n        error_id = uuid.uuid4().hex"
+    },
+    {
+      "label": "M8: the unhandled-exception handler puts str(exc) back into the response body",
+      "file": "api/depthsight_api.py",
+      "needle": "    return JSONResponse(\n        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,\n        content={\n            \"error\": \"Internal Server Error\",\n            \"detail\": \"An unexpected error occurred. Quote the reference id when you contact support.\",\n            \"error_id\": error_id,\n        },\n    )",
+      "replace": "    return JSONResponse(\n        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,\n        content={\n            \"error\": \"Internal Server Error\",\n            \"detail\": str(exc),\n            \"error_id\": error_id,\n        },\n    )"
+    },
+    {
+      "label": "M9: the unhandled-exception handler stops logging the real detail",
+      "file": "api/depthsight_api.py",
+      "needle": "    logger.exception(\"Unhandled exception (error_id=%s) on %s %s: %s\", error_id, request.method, request.url.path, exc)",
+      "replace": "    pass  # MUTANT: the server-side detail is no longer logged"
+    }
+  ]
+}

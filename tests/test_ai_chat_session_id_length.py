@@ -48,28 +48,17 @@ body and the row it stores) and `GET /api/v1/ai/chat/history/{session_id}`
 longer puts the SQL statement, the column list or the bound parameters -- the
 caller's prompt -- into a client-visible body.
 
-WHAT THIS DOES NOT CLOSE (RESIDUAL -- a separate decision, deliberately NOT
-taken here)
-----------------------------------------------------------------------------
-The `HTTPException` channel is still open. `api/depthsight_api.py:2202-2206`
-returns `{"error": exc.detail}`, so any `raise HTTPException(..., detail=str(e))`
-still ships the raw exception text to the client. Measured: 22 `detail=str(...)`
-sites in 9 files -- `api/hft_router.py` x4, `api/simulation_router.py` x8,
-`api/routes/admin.py` x2, `api/routes/ai.py` x2, `api/routes/affiliate.py` x1,
-`api/routes/api_keys.py` x1, `api/routes/backtests.py` x1,
-`api/routes/model_lab.py` x1, `api/routes/strategies.py` x2 -- plus
-`detail=f"...{e}..."` sites in `api/routes/discovery.py:170`,
-`api/routes/diagnostics.py`, `api/routes/portfolio.py`, `api/routes/tasks.py`,
-`api/ai_assistant.py` and `api/depthsight_api.py:770`, and the JSON-RPC error
-message at `api/mcp_memory_server.py:146`.
-
-OBSERVATION, NOT A GUARANTEE: most of the sampled try-blocks do NOT wrap a
-database write (they wrap Redis/Celery publishes and outbound HTTP calls), so
-SQL text is unlikely on those paths. But that does not hold universally:
-`api/routes/discovery.py:162-171` wraps `db.add`/`db.commit` in a broad
-`except Exception` and ships `str(e)`, so THAT path can carry SQL text and
-bound parameters. Closing the channel is a wider change across the
-admin/simulation surface and needs its own decision.
+THE RESIDUAL THAT WAS CLOSED IN THE SAME PR (follow-up, 2026-12-18)
+-------------------------------------------------------------------
+The `HTTPException` channel used to be open: `api/depthsight_api.py`'s
+`http_exception_handler_custom` returned `{"error": exc.detail}`, so any
+`raise HTTPException(..., detail=str(e))` shipped raw exception text. It is
+now closed centrally: `http_exception_handler_custom` sanitizes every response
+with status >= 500 (logs the detail server-side under a generated reference
+id and returns a generic message plus that id), while 4xx responses keep
+their old shape. See `tests/test_5xx_error_response_sanitization.py` and
+`tools/mutations/http_exception_5xx_sanitization.json` for the proof,
+including the measured `api/routes/discovery.py` DB-commit path.
 
 WHAT IS DELIBERATELY NOT IN SCOPE
 ---------------------------------
@@ -107,11 +96,14 @@ RECORDED CONSEQUENCES (each one is a real change, not a footnote)
   behaviour change; it is correct -- `hub_topics.id` is VARCHAR(36) -- and it
   is the point of the change.
 * `api/routes/gamification.py`'s `general_exception_handler_custom` is
-  LATENT: it is imported at `api/depthsight_api.py:193` but only
-  `RateLimitExceeded` is registered on the app (`:1537`), so it cannot have
-  served the disclosed 500. It is fixed anyway because it is a latent leak if
-  anyone ever registers it, but it is NOT part of the measured production
-  path and its tests guard code the app never calls.
+  LATENT: it is imported at `api/depthsight_api.py:193` but never registered
+  on the app. The registered handlers are `fastapi.HTTPException` ->
+  `http_exception_handler_custom`, `starlette.HTTPException` -> FastAPI's
+  default handler (404/405), `Exception` -> `validation_exception_handler`,
+  and `RateLimitExceeded` -> `_rate_limit_exceeded_handler`. It is fixed
+  anyway because it is a latent leak if anyone ever registers it, but it is
+  NOT part of the measured production path and its tests guard code the app
+  never calls.
 """
 
 import logging

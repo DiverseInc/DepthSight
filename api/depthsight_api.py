@@ -2201,6 +2201,24 @@ ai_meta_router, ai_core_router = create_ai_routers(
 
 @app.exception_handler(HTTPException)
 async def http_exception_handler_custom(request, exc: HTTPException):
+    if exc.status_code >= 500:
+        error_id = uuid.uuid4().hex
+        logger.error(
+            "HTTP %s (error_id=%s) on %s %s: %s",
+            exc.status_code,
+            error_id,
+            request.method,
+            request.url.path,
+            exc.detail,
+        )
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "error": "Internal Server Error",
+                "detail": "An unexpected error occurred. Quote the reference id when you contact support.",
+                "error_id": error_id,
+            },
+        )
     return JSONResponse(
         status_code=exc.status_code, content={"error": exc.detail, "detail": None}
     )
