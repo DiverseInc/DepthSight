@@ -79,6 +79,8 @@ SECRETS = (
 )
 
 REFERENCE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+HEX32_RE = re.compile(r"\b[0-9a-f]{32}\b")
+LOG_ERROR_ID_RE = re.compile(r"error_id=([0-9a-f]{32})")
 
 
 class _LogCapture(logging.Handler):
@@ -264,6 +266,77 @@ async def test_discovery_run_failure_is_sanitized_and_logged_with_the_reference_
     assert "INSERT INTO genetic_runs" in handler.text, handler.text
     assert PROMPT in handler.text, handler.text
     assert error_id in handler.text, handler.text
+
+
+async def test_ai_chat_500_client_reference_id_is_the_id_that_logs_the_raw_error(
+    free_user_client, mocker
+):
+    """`POST /api/v1/ai/chat` 500 path: ONE reference id, not two.
+
+    Regression for the two-id split. The route used to mint id A, log the raw
+    exception under A, and raise `HTTPException(detail="...(reference A).")`.
+    The central handler then minted a fresh id B, logged only the pre-formatted
+    reference-A string under B, and returned B to the client -- so the id in
+    the response did not lead to the raw error in the server log. Now the
+    route mints no id and raises the raw exception text; the central handler
+    mints the single id, logs that raw detail under it, and returns the same
+    id. The client body's id must equal the id in the log record that carries
+    the raw exception text.
+    """
+    mocker.patch(
+        "api.ai_assistant.get_chat_response",
+        side_effect=RuntimeError(LEAKY_DB_ERROR),
+    )
+    route_logs = _capture("api.routes.ai")
+    handler_logs = _capture("api.depthsight_api")
+    try:
+        response = await free_user_client.post(
+            "/api/v1/ai/chat",
+            json={
+                "session_id": "s" * 36,
+                "text_prompt": PROMPT,
+                "mode": "advisor",
+            },
+        )
+    finally:
+        _release("api.routes.ai", route_logs)
+        _release("api.depthsight_api", handler_logs)
+
+    assert response.status_code == 500, response.text
+    _assert_no_secrets(response.text)
+    payload = response.json()
+    error_id = payload["error_id"]
+    assert REFERENCE_ID_RE.fullmatch(error_id), payload
+
+    raw_exception_marker = LEAKY_DB_ERROR.splitlines()[0]
+    raw_records = [
+        line
+        for line in route_logs.lines + handler_logs.lines
+        if raw_exception_marker in line and PROMPT in line
+    ]
+    assert raw_records, (
+        "the raw exception detail was not logged server-side: "
+        f"route={route_logs.lines!r} handler={handler_logs.lines!r}"
+    )
+
+    ids_in_raw_log_records = {
+        match.group(0) for line in raw_records for match in HEX32_RE.finditer(line)
+    }
+    assert ids_in_raw_log_records == {error_id}, (
+        "the client body must carry the SAME reference id under which the raw "
+        f"exception is logged. client={error_id} "
+        f"logged={sorted(ids_in_raw_log_records)}"
+    )
+
+    handler_record_ids = {
+        match.group(1)
+        for line in handler_logs.lines
+        for match in LOG_ERROR_ID_RE.finditer(line)
+    }
+    assert handler_record_ids == {error_id}, (
+        f"the central handler logged {sorted(handler_record_ids)}, "
+        f"but the client received {error_id}"
+    )
 
 
 # ---------------------------------------------------------------------------

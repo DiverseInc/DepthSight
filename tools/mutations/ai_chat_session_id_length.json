@@ -184,13 +184,13 @@
     {
       "label": "M13: the error message stored in ai_chat_messages carries the raw exception again, so the SQL and the prompt are served back by the history route",
       "file": "api/routes/ai.py",
-      "needle": "                content=f\"Sorry, an error occurred (reference {error_id}). Please try again.\",",
+      "needle": "                content=\"Sorry, an error occurred. Please try again.\",",
       "replace": "                content=f\"Sorry, an error occurred: {e}\","
     },
     {
       "label": "M14: the AI chat route stops logging the detail server-side, so the error is neither disclosed NOR diagnosable",
       "file": "api/routes/ai.py",
-      "needle": "            logger.error(\"Error getting AI response for user %s (error_id=%s): %s\", current_user.id, error_id, e, exc_info=True)",
+      "needle": "            logger.error(\n                \"Unexpected error getting AI response for user %s: %s\",\n                current_user.id,\n                e,\n                exc_info=True,\n            )",
       "replace": "            pass  # MUTANT: the server-side detail is no longer logged"
     },
     {

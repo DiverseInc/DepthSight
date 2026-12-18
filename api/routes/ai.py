@@ -1,6 +1,5 @@
 import json
 import logging
-import uuid
 from typing import Annotated, Callable, List, Optional
 
 import redis.asyncio as redis
@@ -249,18 +248,26 @@ def create_ai_routers(
         except HTTPException:
             raise
         except Exception as e:
-            error_id = uuid.uuid4().hex
-            logger.error("Error getting AI response for user %s (error_id=%s): %s", current_user.id, error_id, e, exc_info=True)
+            logger.error(
+                "Unexpected error getting AI response for user %s: %s",
+                current_user.id,
+                e,
+                exc_info=True,
+            )
             # The raw exception text must NOT go into the message row: that row
             # is committed and then served back by GET /ai/chat/history/{id}
             # and rendered in the Co-Pilot bubble. A SQLAlchemy error carries
             # the SQL statement and its bound parameters -- the caller's own
             # prompt -- so the detail stays in the log and the client gets a
-            # generic message plus a reference id.
+            # generic message. The raised detail is the RAW exception text on
+            # purpose: the central HTTPException handler in
+            # api/depthsight_api.py mints the single reference id and logs
+            # that raw detail under it, so the client body's id and the
+            # server log record carrying the raw error always match.
             error_message_data = schemas.AIChatMessageCreate(
                 session_id=request.session_id,
                 role="assistant",
-                content=f"Sorry, an error occurred (reference {error_id}). Please try again.",
+                content="Sorry, an error occurred. Please try again.",
             )
             await crud.create_chat_message(
                 db, user_id=current_user.id, message_data=error_message_data
@@ -268,7 +275,7 @@ def create_ai_routers(
             await db.commit()
             raise HTTPException(
                 status_code=500,
-                detail=f"Error processing AI request (reference {error_id}).",
+                detail=str(e),
             )
 
         assistant_content = ai_response.text_response

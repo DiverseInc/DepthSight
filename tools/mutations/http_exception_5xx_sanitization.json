@@ -45,7 +45,10 @@
     "      the handler is never registered (the registration trap);",
     "  M7  the 5xx threshold is widened to >= 400, so 4xx messages change;",
     "  M8  the unhandled-exception handler puts str(exc) back into the body;",
-    "  M9  the unhandled-exception handler stops logging the real detail.",
+    "  M9  the unhandled-exception handler stops logging the real detail;",
+    "  M10 the /ai/chat route mints its own reference id again and embeds it in",
+    "      the raised detail, splitting the client id from the id that logs the",
+    "      raw exception (the two-id split comes back).",
     "",
     "Every needle below is asserted unique in its target file. BASELINE FIRST:",
     "tests/test_5xx_error_response_sanitization.py must be GREEN before a",
@@ -109,6 +112,12 @@
       "file": "api/depthsight_api.py",
       "needle": "    logger.exception(\"Unhandled exception (error_id=%s) on %s %s: %s\", error_id, request.method, request.url.path, exc)",
       "replace": "    pass  # MUTANT: the server-side detail is no longer logged"
+    },
+    {
+      "label": "M10: the /ai/chat route mints its own reference id again and embeds it in the raised detail, splitting the client id from the id that logs the raw exception (two-id split)",
+      "file": "api/routes/ai.py",
+      "needle": "            raise HTTPException(\n                status_code=500,\n                detail=str(e),\n            )",
+      "replace": "            import uuid as _mutant_uuid\n\n            _mutant_error_id = _mutant_uuid.uuid4().hex\n            logger.error(\n                \"Error getting AI response for user %s (error_id=%s): %s\",\n                current_user.id,\n                _mutant_error_id,\n                e,\n                exc_info=True,\n            )\n            raise HTTPException(\n                status_code=500,\n                detail=f\"Error processing AI request (reference {_mutant_error_id}).\",\n            )"
     }
   ]
 }
