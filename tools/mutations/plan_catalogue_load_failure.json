@@ -1,0 +1,47 @@
+{
+  "_comment": [
+    "Mutations that undo the plan-catalogue load-failure fix.",
+    "",
+    "The defect: PlansConfig._load_config swallowed a read/parse failure and",
+    "left the catalogue EMPTY. An empty catalogue answers every plan key with",
+    "{\"permissions\": [], \"quotas\": {}}, and an undefined quota is UNLIMITED",
+    "(api/quota_manager.py:89-91 -> None -> check_and_consume treats it as",
+    "unlimited; api/dependencies.py:99-102 lets a None limit through). One",
+    "unreadable api/plans_config.yml gave EVERY user unlimited quota.",
+    "",
+    "M1 restores the empty plan for a key the degraded catalogue does not",
+    "    know -- the exact fail-open, one branch away from coming back.",
+    "M2 installs no fallback at all, so a failed load leaves the catalogue",
+    "    empty exactly as it used to.",
+    "M3 makes the fallback itself grant unlimited backtests, which is more",
+    "    than the free tier.",
+    "",
+    "All three must be killed by tests/test_plan_catalogue_load_failure.py.",
+    "",
+    "Run with:  python tools/mutation_harness.py tools/mutations/plan_catalogue_load_failure.json",
+    "NEVER run concurrently with a test run or tools/review_fanout.py -- both will",
+    "read a file that is mid-mutation and report on code that does not exist."
+  ],
+  "pytest_target": "tests/test_plan_catalogue_load_failure.py",
+  "timeout_s": 1800,
+  "mutations": [
+    {
+      "label": "M1: a key the degraded catalogue does not know falls back to the empty plan (unlimited quota)",
+      "file": "api/plans.py",
+      "needle": "            return _degraded_plan_for_unknown_key()",
+      "replace": "            return {\"permissions\": [], \"quotas\": {}}"
+    },
+    {
+      "label": "M2: a failed load installs no fallback catalogue, so the catalogue stays empty",
+      "file": "api/plans.py",
+      "needle": "        self._plans = {\"free\": copy.deepcopy(_FALLBACK_FREE_PLAN)}",
+      "replace": "        self._plans = {}"
+    },
+    {
+      "label": "M3: the fallback free plan grants unlimited backtests (more than the free tier)",
+      "file": "api/plans.py",
+      "needle": "        \"run_vector_backtest_per_day\": 20,",
+      "replace": "        \"run_vector_backtest_per_day\": -1,"
+    }
+  ]
+}
