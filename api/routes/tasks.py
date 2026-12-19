@@ -28,6 +28,57 @@ tasks_router = APIRouter(
 )
 
 
+# --- The status a task row is REPORTED with -------------------------------
+#
+# THE INVARIANT: `completed_at IS NOT NULL` => the task is TERMINAL.
+#
+# `crud.update_task_status` (api/crud.py:2185) writes `completed_at` in the
+# SAME write as a terminal status, and every call site passes COMPLETED or
+# FAILED, so `completed_at` is only ever set on a task that has finished. A
+# row whose `status` column still says PENDING while `completed_at` is set is
+# therefore a TORN write: the task finished, but the status column never
+# advanced past PENDING.
+#
+# Celery cannot repair such a row: the task id is unknown to the broker, and
+# Celery's own state for an unknown id IS PENDING. The task therefore reads as
+# "still queued" FOREVER. Measured in production on 2026-12-19: three backtest
+# tasks (2026-08-23, 2026-09-25 and 2026-10-27) were still reported as PENDING
+# months after they had failed with "Failed to load historical data for
+# BTCUSDT.".
+#
+# So the status column is reconciled against that invariant before it is
+# reported. A row that is genuinely still PENDING (`completed_at IS NULL`) is
+# left alone: a task queued behind a busy worker is not a zombie.
+TERMINAL_TASK_STATUSES = frozenset({"COMPLETED", "SUCCESS", "FAILURE", "STOPPED"})
+
+
+def reconcile_reported_status(db_task: models.Task, live_status: str) -> str:
+    """The status to REPORT for one task row.
+
+    `live_status` is Celery's live state for this task id. It wins whenever
+    Celery knows the outcome (a live SUCCESS/FAILURE is the freshest truth);
+    the DB is trusted when Celery does not know it.
+    """
+    if live_status != "PENDING":
+        # Celery knows the live outcome of this task; keep it.
+        return live_status
+
+    if db_task.status in TERMINAL_TASK_STATUSES:
+        # Celery says PENDING (the id is unknown to the broker), the DB says
+        # the task is finished. This is the pre-existing rule, unchanged.
+        return db_task.status
+
+    if db_task.completed_at is not None:
+        # Torn row: `completed_at` proves the task is terminal, so it must not
+        # be reported as "still queued". The error_message is the fact that
+        # explains the failure, so such a row is a FAILURE; without one the
+        # task finished without an error.
+        return "FAILURE" if db_task.error_message else "COMPLETED"
+
+    # Genuinely still queued (or running): report Celery's live state.
+    return live_status
+
+
 @tasks_router.get(
     "/tasks/all", response_model=schemas.ApiResponseData[schemas.PaginatedTasksResponse]
 )
@@ -51,14 +102,9 @@ async def get_all_tasks(
         live_status = celery_result.state
 
         # If Celery reports PENDING, but the DB has a final state, trust the DB.
-        final_status = live_status
-        if live_status == "PENDING" and task_in_db.status in [
-            "COMPLETED",
-            "SUCCESS",
-            "FAILURE",
-            "STOPPED",
-        ]:
-            final_status = task_in_db.status
+        # A row that carries a completed_at is terminal even if its status
+        # column never advanced past PENDING (see reconcile_reported_status).
+        final_status = reconcile_reported_status(task_in_db, live_status)
 
         progress_info_payload = None
         if (
@@ -114,7 +160,7 @@ async def get_task_status_endpoint(
 
     response_data_dict = {
         "task_id": db_task.task_id,
-        "status": live_celery_status,
+        "status": reconcile_reported_status(db_task, live_celery_status),
         "submitted_at": db_task.submitted_at,
         "request_params": db_task.parameters,
         "completed_at": db_task.completed_at,
@@ -273,7 +319,7 @@ async def get_optimization_status(
 
     response_data_dict = {
         "task_id": db_task.task_id,
-        "status": live_celery_status,
+        "status": reconcile_reported_status(db_task, live_celery_status),
         "submitted_at": db_task.submitted_at,
         "request_params": db_task.parameters,
         "completed_at": db_task.completed_at,
