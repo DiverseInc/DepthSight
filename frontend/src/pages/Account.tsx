@@ -6,7 +6,6 @@ import {
 	Award,
 	Copy,
 	Dna,
-	Gift,
 	Terminal,
 	User,
 	Wallet,
@@ -30,7 +29,6 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
-import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/components/ui/use-toast";
@@ -126,13 +124,6 @@ const AccountPage: React.FC = () => {
 			},
 		});
 	};
-
-	const activeBonuses = accountStatus?.bonuses?.filter(
-		(b) => b.status === "active" && b.quantity > 0,
-	);
-	const pendingBonuses = accountStatus?.bonuses?.filter(
-		(b) => b.status === "pending" && b.quantity > 0,
-	);
 
 	if (isLoading) {
 		return (

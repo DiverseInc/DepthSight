@@ -7,7 +7,10 @@ export function cn(...inputs: ClassValue[]) {
 	return twMerge(clsx(inputs));
 }
 
-export const estimateTickSize = (klines: any[]): number => {
+// Accepts both the object klines the API returns and the raw [t,o,h,l,c,v] arrays.
+export type KlineLike = { close?: number | string } | (number | string)[];
+
+export const estimateTickSize = (klines: KlineLike[]): number => {
 	if (!klines || klines.length === 0) return 0.0001;
 	let maxDecimals = 2;
 	for (let i = 0; i < Math.min(klines.length, 10); i++) {

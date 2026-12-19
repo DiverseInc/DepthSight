@@ -208,7 +208,7 @@ export const MemoryBank: React.FC<MemoryBankProps> = ({ isAutopilotRunning, acti
 										extractedReasoning = parsed.config_data.reasoning;
 									}
 								}
-							} catch (e) {
+							} catch {
 								prettyConfig = configStr;
 							}
 						}

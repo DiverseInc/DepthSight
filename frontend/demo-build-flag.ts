@@ -146,7 +146,7 @@ export const parseEnvFile = (text: string): Record<string, string> => {
 export const readEnvFiles = (dir: string, mode: string): Record<string, string> => {
 	const merged: Record<string, string> = {};
 	for (const name of envFileNames(mode)) {
-		let text = "";
+		let text: string;
 		try {
 			text = readFileSync(join(dir, name), "utf-8");
 		} catch {

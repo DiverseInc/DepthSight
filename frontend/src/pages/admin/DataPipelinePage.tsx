@@ -32,7 +32,6 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Separator } from "@/components/ui/separator";
 import { Progress } from "@/components/ui/progress";
 
 interface StorageSymbol {
@@ -142,8 +141,11 @@ const DataPipelinePage: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchStatus();
-    fetchStorageInfo();
+    // The pipeline status and storage info are fetched, so their state
+    // updates belong to the async task, not to the effect body.
+    void (async () => {
+      await Promise.all([fetchStatus(), fetchStorageInfo()]);
+    })();
     const interval = setInterval(() => {
       fetchStatus();
     }, 3000);
@@ -175,8 +177,8 @@ const DataPipelinePage: React.FC = () => {
       toast.success("Pipeline started");
       setIsRunning(true);
       setActiveTab("terminal");
-    } catch (error: any) {
-      toast.error(error.message || "Failed to start pipeline");
+    } catch (error) {
+      toast.error((error as { message?: string } | null)?.message || "Failed to start pipeline");
     } finally {
       setIsLoading(false);
     }
@@ -188,8 +190,8 @@ const DataPipelinePage: React.FC = () => {
       await apiClient("/admin/data-pipeline/stop", { method: "POST" });
       toast.success("Pipeline stopped");
       setIsRunning(false);
-    } catch (error: any) {
-      toast.error(error.message || "Failed to stop pipeline");
+    } catch (error) {
+      toast.error((error as { message?: string } | null)?.message || "Failed to stop pipeline");
     } finally {
       setIsLoading(false);
     }
@@ -198,7 +200,7 @@ const DataPipelinePage: React.FC = () => {
   const handleCatchUp = async () => {
     try {
       setIsLoading(true);
-      const res: any = await apiClient("/admin/data-pipeline/catch-up", { 
+      const res = await apiClient<{ message?: string }>("/admin/data-pipeline/catch-up", { 
         method: "POST",
         body: JSON.stringify({ delete_aggtrades: catchUpDeleteAggtrades })
       });
@@ -209,8 +211,8 @@ const DataPipelinePage: React.FC = () => {
          setIsRunning(true);
          setActiveTab("terminal");
       }
-    } catch (error: any) {
-      toast.error(error.message || "Failed to start catch-up");
+    } catch (error) {
+      toast.error((error as { message?: string } | null)?.message || "Failed to start catch-up");
     } finally {
       setIsLoading(false);
     }
@@ -256,6 +258,10 @@ const DataPipelinePage: React.FC = () => {
     setTimeout(() => setCopied(false), 2000);
     toast.success("Command copied to clipboard");
   };
+
+  // Yesterday's date: a symbol whose 1m klines end on it is up to date.
+  // eslint-disable-next-line react-hooks/purity -- "yesterday" has to be read from the clock at render time; a frozen clock would be wrong after midnight.
+  const yesterday = new Date(Date.now() - 86400000).toISOString().split("T")[0];
 
   return (
     <div className="space-y-6">
@@ -580,7 +586,7 @@ const DataPipelinePage: React.FC = () => {
                             </div>
                           </td>
                           <td className="p-3">
-                             {s.klines_1m && s.klines_1m.end_date === new Date(Date.now() - 86400000).toISOString().split('T')[0] ? (
+                             {s.klines_1m && s.klines_1m.end_date === yesterday ? (
                                <Badge className="bg-green-500">Up to date</Badge>
                              ) : s.klines_1m ? (
                                <Badge variant="outline" className="text-amber-500 border-amber-500/30">Behind</Badge>
