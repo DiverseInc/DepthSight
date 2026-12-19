@@ -17,6 +17,121 @@ logger = logging.getLogger(__name__)
 # `api/quota_manager.py`; do not re-introduce an implicit unlimited here.
 _UNKNOWN_PLAN: dict = {"permissions": [], "quotas": {}}
 
+# --- Emergency catalogue ---------------------------------------------------
+#
+# If api/plans_config.yml cannot be read or parsed, the catalogue used to stay
+# EMPTY. An empty catalogue is a fail-OPEN: get_plan() then answers every plan
+# key with {"permissions": [], "quotas": {}}, and an undefined quota is
+# UNLIMITED (api/quota_manager.py:64-91 returns None, which check_and_consume
+# treats as "unlimited"; api/dependencies.py:99-102 lets a None limit straight
+# through). One unreadable config file would therefore have handed EVERY user
+# unlimited quota.
+#
+# So a load failure now serves this hardcoded catalogue, which mirrors the
+# FREE plan in api/plans_config.yml and grants nothing above it. It is a floor
+# used only while the config cannot be read -- the site stays up and nobody
+# gets more than the free tier.
+#
+# tests/test_plan_catalogue_load_failure.py pins every value below against the
+# real api/plans_config.yml, so this copy cannot drift into granting more than
+# the free tier without a test going red.
+_MISSING = object()
+
+_FALLBACK_FREE_PLAN = {
+    "name": "Free",
+    "price_usd": 0,
+    "active": True,
+    "description": "Basic capabilities and standard strategy blocks.",
+    "permissions": [
+        "view_dashboard",
+        "run_backtest",
+        "view_strategies",
+        "use_ai_assistant",
+    ],
+    "allowed_symbols": [
+        "0GUSDT",
+        "ADAUSDT",
+        "AIAUSDT",
+        "AVNTUSDT",
+        "BTCUSDT",
+        "COAIUSDT",
+        "DASHUSDT",
+        "DOGEUSDT",
+        "ETHUSDT",
+        "EVAAUSDT",
+        "FARTCOINUSDT",
+        "HIFIUSDT",
+        "HYPEUSDT",
+        "IPUSDT",
+        "JELLYJELLYUSDT",
+        "LINKUSDT",
+        "MYXUSDT",
+        "PUMPUSDT",
+        "SOLUSDT",
+        "SOONUSDT",
+        "TRUTHUSDT",
+    ],
+    "quotas": {
+        "run_vector_backtest_per_day": 20,
+        "run_kline_backtest_per_day": 0,
+        "use_ai_assistant_per_day": 10,
+        "run_portfolio_backtest_per_day": 0,
+        "run_optimization_per_month": 0,
+        "run_genetic_search_per_month": 0,
+        "generate_dataset_per_month": 0,
+        "train_model_per_month": 0,
+    },
+    "limits": {
+        "allow_real_trading": False,
+        "max_live_strategies": 0,
+        "allow_intracandle_triggers": False,
+        "max_backtest_duration_days": 90,
+        "celery_task_priority": 9,
+        "max_concurrent_tasks": 1,
+        "allow_free_bybit_trading": True,
+        "max_free_bybit_live_strategies": 5,
+    },
+}
+
+# Without these, a degraded process would read every strategy block as
+# unrestricted (api/dependencies.py:183-190) -- PRO blocks included, which is
+# more than the free tier grants.
+_FALLBACK_BLOCK_RESTRICTIONS = {
+    "pro_only": [
+        "btc_state_filter",
+        "correlation",
+        "open_interest",
+        "tape_condition",
+        "order_book_zone_condition",
+        "l2_microstructure",
+        "conditional_exit",
+    ],
+    "kline_only": [
+        "senior_tf_confluence",
+        "tape_condition",
+        "tape_analysis",
+        "order_book_zone_condition",
+        "order_book_zone",
+        "l2_microstructure",
+        "l2_microstructure_check",
+        "trailing_stop",
+        "conditional_exit",
+    ],
+}
+
+
+def _degraded_plan_for_unknown_key() -> dict:
+    """What an unrecognised plan key is worth while the catalogue is unreadable.
+
+    The free tier's grants and nothing more -- never the empty plan, whose
+    undefined quotas read as UNLIMITED. `active: False` keeps
+    api/routes/payments.py:93 from selling a paid tier at the $0 an unknown key
+    prices at (get_effective_plan_price).
+    """
+    plan = copy.deepcopy(_FALLBACK_FREE_PLAN)
+    plan["active"] = False
+    return plan
+
 
 class PlansConfig:
     def __init__(self, config_path: Path):
@@ -28,6 +143,7 @@ class PlansConfig:
         self._block_restrictions = {}
         self._registration_trial = {}
         self._last_mtime_ns = -1
+        self._degraded = False
         self._load_config(force=True)
 
     def _get_config_mtime_ns(self) -> int:
@@ -49,6 +165,7 @@ class PlansConfig:
             self._block_restrictions = config.get("block_restrictions", {})
             self._registration_trial = config.get("registration_trial", {})
             self._last_mtime_ns = current_mtime_ns
+            self._degraded = False
 
             if self._plans:
                 logger.info(
@@ -71,29 +188,74 @@ class PlansConfig:
             logger.error(
                 f"FATAL: Plans config file not found at path: {self._config_path}"
             )
+            self._enter_degraded_mode("plans config file not found")
         except Exception as e:
             logger.error(
                 f"Error loading or parsing plans config file: {e}", exc_info=True
             )
+            self._enter_degraded_mode(f"plans config could not be loaded: {e!r}")
+
+    def _enter_degraded_mode(self, reason: str) -> None:
+        """Never serve an EMPTY plan catalogue.
+
+        An empty catalogue is the fail-open described at the top of this
+        module: every plan key resolves to {"permissions": [], "quotas": {}}
+        and an undefined quota is UNLIMITED. So when the config cannot be read
+        and there is no catalogue to fall back on, serve the hardcoded
+        free-tier catalogue instead -- loudly.
+
+        A catalogue that was already loaded successfully is KEPT: a transient
+        read error on a reload must not downgrade paying customers.
+        """
+        if self._degraded:
+            # Already serving the fallback; the caller has logged the error.
+            return
+
+        if self._plans:
+            logger.error(
+                "PLANS CATALOGUE RELOAD FAILED (%s). Keeping the last "
+                "successfully loaded catalogue from %s -- no plan changes.",
+                reason,
+                self._config_path,
+            )
+            return
+
+        self._plans = {"free": copy.deepcopy(_FALLBACK_FREE_PLAN)}
+        self._block_restrictions = copy.deepcopy(_FALLBACK_BLOCK_RESTRICTIONS)
+        self._degraded = True
+        logger.error(
+            "PLANS CATALOGUE DEGRADED (%s): %s could not be read, so the "
+            "hardcoded FREE-tier catalogue is now in use. Every plan resolves "
+            "to the free tier, nothing is unlimited, and no paid plan can be "
+            "purchased until the config loads again. NO user receives more "
+            "than the free tier.",
+            reason,
+            self._config_path,
+        )
 
     def _reload_if_changed(self) -> None:
         self._load_config(force=False)
 
     def get_plan(self, plan_name: str) -> dict:
         self._reload_if_changed()
-        plan = self._plans.get(plan_name)
-        if plan is None:
-            # An unknown plan key is a data problem, not a grant. Log it so the
-            # operator can see it, and hand back the fail-closed fallback.
-            logger.warning(
-                "Unknown plan key '%s' requested from %s. Resolving to no "
-                "permissions and no quotas.",
-                plan_name,
-                self._config_path,
-            )
-            # A deep copy, so a caller cannot mutate the shared fallback.
-            return copy.deepcopy(_UNKNOWN_PLAN)
-        return plan
+        plan = self._plans.get(plan_name, _MISSING)
+        if plan is not _MISSING:
+            return plan
+        if self._degraded:
+            # The catalogue could not be read, so this key is unknown AND we
+            # cannot know what it is worth. Grant the free tier, never the
+            # empty plan -- an undefined quota is UNLIMITED.
+            return _degraded_plan_for_unknown_key()
+        # An unknown plan key is a data problem, not a grant. Log it so the
+        # operator can see it, and hand back the fail-closed fallback.
+        logger.warning(
+            "Unknown plan key '%s' requested from %s. Resolving to no "
+            "permissions and no quotas.",
+            plan_name,
+            self._config_path,
+        )
+        # A deep copy, so a caller cannot mutate the shared fallback.
+        return copy.deepcopy(_UNKNOWN_PLAN)
 
     def get_all_plans(self) -> dict:
         self._reload_if_changed()

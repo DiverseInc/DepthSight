@@ -46,9 +46,9 @@ const getStatusBadgeVariant = (status: string) => {
 		case "stopped":
 		case "paused":
 			return "bg-yellow-500 hover:bg-yellow-600";
-		case "error":
 		// The engine detected a strategy that structurally cannot signal.
 		// Red, not grey: it is broken, not merely idle.
+		case "error":
 		case "cannot_trade":
 			return "bg-red-500 hover:bg-red-600";
 		// Scoped to no symbols: the strategy is running, but it cannot trade

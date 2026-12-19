@@ -7,7 +7,7 @@
  * The dismiss button clears for the session only (next page load brings
  * the card back) so users can't permanently lose access to the wizard.
  */
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { StrategyStyleWizard } from "@/components/StrategyStyleWizard";
@@ -17,12 +17,11 @@ const STORAGE_KEY = "depthsight_wizard_answers";
 
 export const WizardLauncherCard = () => {
     const [open, setOpen] = useState(false);
-    const [completed, setCompleted] = useState(false);
+    // The wizard's answers live in localStorage; read them once, up front.
+    const [completed, setCompleted] = useState(
+        () => !!localStorage.getItem(STORAGE_KEY),
+    );
     const [dismissed, setDismissed] = useState(false);
-
-    useEffect(() => {
-        setCompleted(!!localStorage.getItem(STORAGE_KEY));
-    }, []);
 
     // FIX 2026-09-22: auto-hide the launcher once the user has any running
     // strategy. The wizard's purpose is to help brand-new users pick a

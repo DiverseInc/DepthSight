@@ -809,7 +809,12 @@ export const TradeAnalysisModal: React.FC<TradeAnalysisModalProps> = ({
 	}
 
 	const extractIndicatorsFromTrace = useCallback(
-		(node: Record<string, unknown>, indicators: ExtractedIndicators) => {
+		// A named function expression, so the recursion below refers to
+		// itself without reading the binding before it is initialised.
+		function extractIndicators(
+			node: Record<string, unknown>,
+			indicators: ExtractedIndicators,
+		) {
 			if (!node || typeof node !== "object") return;
 
 			const nodeType = (node.type as string | undefined)?.toLowerCase() || "";
@@ -1120,7 +1125,7 @@ export const TradeAnalysisModal: React.FC<TradeAnalysisModalProps> = ({
 			// Recurse into children
 			if (node.children && Array.isArray(node.children)) {
 				node.children.forEach((child: Record<string, unknown>) => {
-					extractIndicatorsFromTrace(child, indicators);
+					extractIndicators(child, indicators);
 				});
 			}
 		},
@@ -2226,11 +2231,15 @@ export const TradeAnalysisModal: React.FC<TradeAnalysisModalProps> = ({
 
 	// Load foundation data when toggle is enabled
 	useEffect(() => {
-		if (showIndicators) {
-			loadFoundationData();
-		} else {
-			setFoundationData(null);
-		}
+		// The load is asynchronous, so its state updates belong to the async
+		// task rather than to the effect body.
+		void (async () => {
+			if (showIndicators) {
+				await loadFoundationData();
+			} else {
+				setFoundationData(null);
+			}
+		})();
 	}, [showIndicators, loadFoundationData]);
 
 	// State for rendering
@@ -2876,11 +2885,11 @@ export const TradeAnalysisModal: React.FC<TradeAnalysisModalProps> = ({
 						fetchSymbolInfo(trade.symbol).then((binanceInfo) => {
 							if (binanceInfo && binanceInfo.symbols) {
 								const symbolInfo = binanceInfo.symbols.find(
-									(s: any) => s.symbol.toUpperCase() === cleanSymbol,
+									(s) => s.symbol.toUpperCase() === cleanSymbol,
 								);
 								if (symbolInfo) {
 									const priceFilter = symbolInfo.filters.find(
-										(f: any) => f.filterType === "PRICE_FILTER",
+										(f) => f.filterType === "PRICE_FILTER",
 									);
 									if (priceFilter && priceFilter.tickSize) {
 										setTickSize(parseFloat(priceFilter.tickSize));
@@ -2893,11 +2902,11 @@ export const TradeAnalysisModal: React.FC<TradeAnalysisModalProps> = ({
 					fetchSymbolInfo(trade.symbol).then((info) => {
 						if (info && info.symbols) {
 							const symbolInfo = info.symbols.find(
-								(s: any) => s.symbol.toUpperCase() === cleanSymbol,
+								(s) => s.symbol.toUpperCase() === cleanSymbol,
 							);
 							if (symbolInfo) {
 								const priceFilter = symbolInfo.filters.find(
-									(f: any) => f.filterType === "PRICE_FILTER",
+									(f) => f.filterType === "PRICE_FILTER",
 								);
 								if (priceFilter && priceFilter.tickSize) {
 									setTickSize(parseFloat(priceFilter.tickSize));
@@ -3007,7 +3016,11 @@ export const TradeAnalysisModal: React.FC<TradeAnalysisModalProps> = ({
 	}, [trade.symbol, trade.exchange, entryTime, exitTime, interval, effectiveInterval, runId]);
 
 	useEffect(() => {
-		loadPriceAction();
+		// The price action is fetched, so its state updates belong to the async
+		// task rather than to the effect body.
+		void (async () => {
+			await loadPriceAction();
+		})();
 	}, [loadPriceAction]);
 
 	// Initialize charts (Main + Indicators)

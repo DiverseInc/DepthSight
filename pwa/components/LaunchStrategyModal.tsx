@@ -3,7 +3,6 @@
 import type React from "react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useAuth } from "../contexts/AuthContext";
 import type { DisplayStrategy } from "../types";
 
 interface LaunchStrategyModalProps {
@@ -30,6 +29,23 @@ export interface LaunchFormData {
 	breakevenOnRegimeChange?: boolean;
 }
 
+/**
+ * The launch-time settings the modal reads back out of a saved strategy.
+ * The API stores them next to the strategy blocks, so they arrive as free-form
+ * JSON and are read through this shape.
+ */
+interface LaunchConfigData {
+	natr_settings?: { min_natr?: number };
+	oracle_settings?: { regime?: string | number; confidence?: number };
+	max_concurrent_symbols?: number;
+	use_ml_confirmation?: boolean;
+	breakeven_on_regime_change?: boolean;
+}
+
+/** Narrow an unknown strategy payload to the launch settings object. */
+const isLaunchConfigData = (value: unknown): value is Partial<LaunchConfigData> =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
+
 const LaunchStrategyModal: React.FC<LaunchStrategyModalProps> = ({
 	isOpen,
 	onClose,
@@ -37,9 +53,6 @@ const LaunchStrategyModal: React.FC<LaunchStrategyModalProps> = ({
 	strategy,
 }) => {
 	const { t } = useTranslation("pwa-common");
-	const { user } = useAuth();
-	const isAdmin = user?.role === "admin";
-	const isPro = user?.plan === "pro";
 	const canUseOracle = true; // Oracle is available to everyone
 
 	const [mode, setMode] = useState<"paper" | "live">("paper");
@@ -74,9 +87,8 @@ const LaunchStrategyModal: React.FC<LaunchStrategyModalProps> = ({
 				}
 
 				// Load dynamic settings from strategy config
-				// eslint-disable-next-line @typescript-eslint/no-explicit-any
-				const configData = strategy.config_data as Record<string, any>;
-				if (configData) {
+				const configData: unknown = strategy.config_data;
+				if (isLaunchConfigData(configData)) {
 					// Determine dynamic mode
 					if (configData.natr_settings) {
 						setDynamicMode("DYNAMIC_NATR");

@@ -1514,8 +1514,9 @@ export const useStrategyEditorStore = create<StrategyState & EditorActions>(
 					if (
 						block?.then_actions &&
 						(typeof typeOrBlock === "object" ||
-							// eslint-disable-next-line @typescript-eslint/no-explicit-any
-							CONDITIONAL_MANAGEMENT_ACTION_TYPES.includes(typeOrBlock as any))
+							CONDITIONAL_MANAGEMENT_ACTION_TYPES.includes(
+								typeOrBlock as (typeof CONDITIONAL_MANAGEMENT_ACTION_TYPES)[number],
+							))
 					) {
 						const newAction =
 							typeof typeOrBlock === "string"
