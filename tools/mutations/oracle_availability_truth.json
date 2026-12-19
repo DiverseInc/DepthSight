@@ -6,6 +6,8 @@
     "  tests/test_pwa_oracle_honesty.py           -- the PWA must not fabricate one",
     "  tests/test_oracle_confidence_threshold.py  -- the threshold must not vanish",
     "  tests/test_web_oracle_honesty.py           -- the WEB client must not fabricate one",
+    "  tests/test_strategy_list_tells_the_truth.py -- the PWA's strategy list, whose",
+    "      launch payload this spec also mutates",
     "",
     "The fiction being re-introduced, in its original form:",
     "  const canUseOracle = true; // Oracle is available to everyone",
@@ -30,7 +32,7 @@
     "NEVER run concurrently with a test run or tools/review_fanout.py -- both will",
     "read a file that is mid-mutation and report on code that does not exist."
   ],
-  "pytest_target": "tests/test_oracle_availability.py tests/test_pwa_oracle_honesty.py tests/test_oracle_confidence_threshold.py tests/test_web_oracle_honesty.py",
+  "pytest_target": "tests/test_oracle_availability.py tests/test_pwa_oracle_honesty.py tests/test_oracle_confidence_threshold.py tests/test_web_oracle_honesty.py tests/test_strategy_list_tells_the_truth.py",
   "timeout_s": 900,
   "mutations": [
     {
