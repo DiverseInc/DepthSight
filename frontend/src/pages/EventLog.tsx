@@ -13,7 +13,6 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
 
 import { PageLayout } from "@/components/layout/PageLayout";
 import { PageEmptyState } from "@/components/shared/PageEmptyState";

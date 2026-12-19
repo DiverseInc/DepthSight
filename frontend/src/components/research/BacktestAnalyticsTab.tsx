@@ -1,7 +1,7 @@
 // src/components/research/BacktestAnalyticsTab.tsx
 
 import type React from "react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AnalyticsFilters } from "@/components/analytics/AnalyticsFilters";
 import { CumulativePnlChart } from "@/components/analytics/CumulativePnlChart";
@@ -78,6 +78,47 @@ const StatCard = ({
 	</Card>
 );
 
+type BacktestStats = ReturnType<typeof calculateStats>;
+
+// Hoisted out of BacktestAnalyticsTab: a component created during render is
+// a new type on every render, which remounts its subtree each time.
+const AnalyticsOverview = ({ stats }: { stats: BacktestStats }) => {
+	const { t } = useTranslation("research");
+	return (
+		<div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4 mb-6">
+			<StatCard
+				label={t("analytics.statNetProfit")}
+				value={stats.netProfit.toFixed(2)}
+				prefix="$"
+			/>
+			<StatCard
+				label={t("analytics.statTotalTrades")}
+				value={stats.totalTrades}
+			/>
+			<StatCard
+				label={t("analytics.statWinRate")}
+				value={stats.winRate.toFixed(1)}
+				suffix="%"
+			/>
+			<StatCard
+				label={t("analytics.statAvgPnlPerTrade")}
+				value={stats.avgPnl.toFixed(2)}
+				prefix="$"
+			/>
+			<StatCard
+				label={t("analytics.statProfitFactor")}
+				value={
+					stats.profitFactor === Infinity
+						? "∞"
+						: typeof stats.profitFactor === "number"
+							? stats.profitFactor.toFixed(2)
+							: "N/A"
+				}
+			/>
+		</div>
+	);
+};
+
 interface BacktestAnalyticsTabProps {
 	run: BacktestRunDetailsData;
 }
@@ -96,9 +137,13 @@ export const BacktestAnalyticsTab: React.FC<BacktestAnalyticsTabProps> = ({
 		null,
 	);
 
-	useEffect(() => {
+	// A new run replaces the trade list, so the filters start from the new
+	// list. React's documented "adjust state when an input changes" pattern.
+	const [syncedAllTrades, setSyncedAllTrades] = useState(allTrades);
+	if (allTrades !== syncedAllTrades) {
+		setSyncedAllTrades(allTrades);
 		setFilteredTrades(allTrades);
-	}, [allTrades]);
+	}
 
 	const stats = useMemo(() => calculateStats(filteredTrades), [filteredTrades]);
 
@@ -161,40 +206,6 @@ export const BacktestAnalyticsTab: React.FC<BacktestAnalyticsTabProps> = ({
 		);
 	}
 
-	const AnalyticsOverview = () => (
-		<div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4 mb-6">
-			<StatCard
-				label={t("analytics.statNetProfit")}
-				value={stats.netProfit.toFixed(2)}
-				prefix="$"
-			/>
-			<StatCard
-				label={t("analytics.statTotalTrades")}
-				value={stats.totalTrades}
-			/>
-			<StatCard
-				label={t("analytics.statWinRate")}
-				value={stats.winRate.toFixed(1)}
-				suffix="%"
-			/>
-			<StatCard
-				label={t("analytics.statAvgPnlPerTrade")}
-				value={stats.avgPnl.toFixed(2)}
-				prefix="$"
-			/>
-			<StatCard
-				label={t("analytics.statProfitFactor")}
-				value={
-					stats.profitFactor === Infinity
-						? "∞"
-						: typeof stats.profitFactor === "number"
-							? stats.profitFactor.toFixed(2)
-							: "N/A"
-				}
-			/>
-		</div>
-	);
-
 	return (
 		<div className="space-y-6">
 			<AnalyticsFilters
@@ -202,7 +213,7 @@ export const BacktestAnalyticsTab: React.FC<BacktestAnalyticsTabProps> = ({
 				onClear={handleClearFilters}
 				strategies={[]}
 			/>
-			<AnalyticsOverview />
+			<AnalyticsOverview stats={stats} />
 			<Tabs defaultValue="cumulative" className="mt-6">
 				<TabsList className="bg-card mb-4">
 					<TabsTrigger value="cumulative">

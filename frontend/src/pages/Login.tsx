@@ -13,9 +13,6 @@ import { Button } from "@/components/ui/button";
 import {
 	Card,
 	CardContent,
-	CardDescription,
-	CardHeader,
-	CardTitle,
 } from "@/components/ui/card";
 import {
 	Form,
@@ -116,7 +113,7 @@ const useGoogleLoginMutation = () => {
 			await login(data);
 			toast({ title: t("cardTitle"), description: t("toastSuccess") });
 		},
-		onError: (error: Error) => {
+		onError: () => {
 			toast({
 				variant: "destructive",
 				title: t("toastFailureTitle"),

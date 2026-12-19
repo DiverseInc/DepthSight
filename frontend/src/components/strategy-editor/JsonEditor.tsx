@@ -1,6 +1,6 @@
 // src/components/strategy-editor/JsonEditor.tsx
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -15,10 +15,13 @@ export const JsonEditor = () => {
 		JSON.stringify(state.toJson(), null, 2),
 	);
 	const [jsonText, setJsonText] = useState(jsonString);
-
-	useEffect(() => {
+	// The store's JSON is the source of truth: when it changes, the editor text
+	// follows it. React's documented "adjust state when an input changes".
+	const [syncedJsonString, setSyncedJsonString] = useState(jsonString);
+	if (jsonString !== syncedJsonString) {
+		setSyncedJsonString(jsonString);
 		setJsonText(jsonString);
-	}, [jsonString]);
+	}
 
 	const handleApply = () => {
 		try {

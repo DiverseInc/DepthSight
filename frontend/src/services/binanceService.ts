@@ -90,9 +90,25 @@ export async function fetchKlines(
 	return [];
 }
 
-export async function fetchSymbolInfo(symbol: string): Promise<any> {
+export interface BinanceSymbolFilter {
+	filterType: string;
+	tickSize?: string;
+}
+
+export interface BinanceSymbolInfo {
+	symbol: string;
+	filters: BinanceSymbolFilter[];
+}
+
+export interface BinanceExchangeInfo {
+	symbols?: BinanceSymbolInfo[];
+}
+
+export async function fetchSymbolInfo(
+	symbol: string,
+): Promise<BinanceExchangeInfo | null> {
 	try {
-		const response = await apiClient<any>(
+		const response = await apiClient<BinanceExchangeInfo>(
 			`/proxy/binance/exchange-info?symbol=${symbol.toUpperCase()}`,
 		);
 		return response;

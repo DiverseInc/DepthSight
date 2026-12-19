@@ -1,7 +1,6 @@
 // src/pages/admin/AdminLayout.tsx
 
 import {
-	Activity,
 	ArrowLeft,
 	ClipboardList,
 	LayoutDashboard,

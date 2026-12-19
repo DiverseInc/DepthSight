@@ -17,7 +17,6 @@ import {
 	type Time,
 } from "lightweight-charts";
 import {
-	AlertCircle,
 	AlertTriangle,
 	BarChart3,
 	ChevronLeft,
@@ -53,7 +52,7 @@ import {
 	type KlineInterval,
 } from "@/services/binanceService";
 import { fetchBybitKlines, fetchBybitSymbolInfo } from "@/services/bybitService";
-import type { PositionData, TradeExecution } from "@/types/api";
+import type { PositionData } from "@/types/api";
 import { useConfig } from "@/lib/api";
 
 interface NormalizedExecution {
@@ -113,6 +112,15 @@ const toFiniteNumber = (value: unknown): number | undefined => {
 const formatFiniteNumber = (value: unknown, digits: number): string => {
 	const numeric = toFiniteNumber(value);
 	return numeric === undefined ? "n/a" : numeric.toFixed(digits);
+};
+
+// One indicator entry pulled out of a decision trace: always carries the node's
+// pass/fail result plus whatever numeric detail that node logged.
+type TraceIndicatorEntry = {
+	result: boolean;
+	// The level entries always carry a numeric price when they have one.
+	price?: number;
+	[key: string]: unknown;
 };
 
 const getTraceNodeParams = (
@@ -237,37 +245,6 @@ const smaValues = (
 		}
 		if (count === period) result[i] = sum / period;
 	}
-
-	return result;
-};
-
-const emaValues = (
-	values: Array<number | null | undefined>,
-	period: number,
-): Array<number | null> => {
-	const result = new Array<number | null>(values.length).fill(null);
-	if (period <= 0) return result;
-
-	const multiplier = 2 / (period + 1);
-	let ema: number | null = null;
-	const seed: number[] = [];
-
-	values.forEach((value, index) => {
-		const numeric = toFiniteNumber(value);
-		if (numeric === undefined) return;
-
-		if (ema === null) {
-			seed.push(numeric);
-			if (seed.length === period) {
-				ema = seed.reduce((sum, item) => sum + item, 0) / period;
-				result[index] = ema;
-			}
-			return;
-		}
-
-		ema = (numeric - ema) * multiplier + ema;
-		result[index] = ema;
-	});
 
 	return result;
 };
@@ -508,7 +485,7 @@ export const PositionChartModal: React.FC<PositionChartModalProps> = ({
 	const [foundationData, setFoundationData] =
 		useState<FoundationChartProps | null>(null);
 	const [foundationLoading, setFoundationLoading] = useState(false);
-	const [crosshairTime, setCrosshairTime] = useState<number | null>(null);
+	const [, setCrosshairTime] = useState<number | null>(null);
 
 	// Ruler state
 	const [isRulerActive, setIsRulerActive] = useState(false);
@@ -641,11 +618,11 @@ export const PositionChartModal: React.FC<PositionChartModalProps> = ({
 			return fetchSymbolInfo(position.symbol).then((info) => {
 				if (info && info.symbols) {
 					const symbolInfo = info.symbols.find(
-						(s: any) => s.symbol.toUpperCase() === cleanSymbol,
+						(s) => s.symbol.toUpperCase() === cleanSymbol,
 					);
 					if (symbolInfo) {
 						const priceFilter = symbolInfo.filters.find(
-							(f: any) => f.filterType === "PRICE_FILTER",
+							(f) => f.filterType === "PRICE_FILTER",
 						);
 						if (priceFilter && priceFilter.tickSize) {
 							setTickSize(parseFloat(priceFilter.tickSize));
@@ -791,7 +768,12 @@ export const PositionChartModal: React.FC<PositionChartModalProps> = ({
 	}, [position]);
 
 	const extractIndicatorsFromTrace = useCallback(
-		(node: Record<string, unknown>, indicators: any) => {
+		// A named function expression, so the recursion below refers to
+		// itself without reading the binding before it is initialised.
+		function extractIndicators(
+			node: Record<string, unknown>,
+			indicators: Record<string, TraceIndicatorEntry[]>,
+		) {
 			if (!node || typeof node !== "object") return;
 
 			const type = String(node.type || "").toLowerCase();
@@ -986,7 +968,7 @@ export const PositionChartModal: React.FC<PositionChartModalProps> = ({
 
 			if (node.children && Array.isArray(node.children)) {
 				node.children.forEach((child) => {
-					extractIndicatorsFromTrace(child as Record<string, unknown>, indicators);
+					extractIndicators(child as Record<string, unknown>, indicators);
 				});
 			}
 		},
@@ -995,29 +977,29 @@ export const PositionChartModal: React.FC<PositionChartModalProps> = ({
 
 	const extractedIndicators = useMemo(() => {
 		const indicators = {
-			bbBands: [] as any[],
-			significantLevels: [] as any[],
-			localLevels: [] as any[],
-			roundLevels: [] as any[],
-			maCrossover: [] as any[],
-			stoch: [] as any[],
-			rsi: [] as any[],
-			macd: [] as any[],
-			adx: [] as any[],
-			natr: [] as any[],
-			atr: [] as any[],
-			timeFilter: [] as any[],
-			trendDirection: [] as any[],
-			volumeConfirmation: [] as any[],
-			priceConsolidation: [] as any[],
-			volatilitySqueeze: [] as any[],
-			levelTouch: [] as any[],
-			priceAction: [] as any[],
-			tapeAcceleration: [] as any[],
-			openInterest: [] as any[],
-			relativeVolume: [] as any[],
-			correlation: [] as any[],
-			pattern: [] as any[],
+			bbBands: [] as TraceIndicatorEntry[],
+			significantLevels: [] as TraceIndicatorEntry[],
+			localLevels: [] as TraceIndicatorEntry[],
+			roundLevels: [] as TraceIndicatorEntry[],
+			maCrossover: [] as TraceIndicatorEntry[],
+			stoch: [] as TraceIndicatorEntry[],
+			rsi: [] as TraceIndicatorEntry[],
+			macd: [] as TraceIndicatorEntry[],
+			adx: [] as TraceIndicatorEntry[],
+			natr: [] as TraceIndicatorEntry[],
+			atr: [] as TraceIndicatorEntry[],
+			timeFilter: [] as TraceIndicatorEntry[],
+			trendDirection: [] as TraceIndicatorEntry[],
+			volumeConfirmation: [] as TraceIndicatorEntry[],
+			priceConsolidation: [] as TraceIndicatorEntry[],
+			volatilitySqueeze: [] as TraceIndicatorEntry[],
+			levelTouch: [] as TraceIndicatorEntry[],
+			priceAction: [] as TraceIndicatorEntry[],
+			tapeAcceleration: [] as TraceIndicatorEntry[],
+			openInterest: [] as TraceIndicatorEntry[],
+			relativeVolume: [] as TraceIndicatorEntry[],
+			correlation: [] as TraceIndicatorEntry[],
+			pattern: [] as TraceIndicatorEntry[],
 		};
 
 		if (!decisionTrace) return indicators;
@@ -1042,17 +1024,18 @@ export const PositionChartModal: React.FC<PositionChartModalProps> = ({
 	const usedFoundations = useMemo(() => {
 		const foundations = new Set<string>();
 
-		const extractFromNode = (node: any) => {
+		const extractFromNode = (node: unknown) => {
 			if (!node || typeof node !== "object") return;
-			const foundationType = normalizeFoundationType(node.type as string);
+			const record = node as Record<string, unknown>;
+			const foundationType = normalizeFoundationType(record.type as string);
 			if (foundationType) foundations.add(foundationType);
 
-			if (node.children && Array.isArray(node.children)) {
-				node.children.forEach((child: any) => {
+			if (record.children && Array.isArray(record.children)) {
+				record.children.forEach((child: unknown) => {
 					extractFromNode(child);
 				});
 			}
-			if (node.filters_trace) extractFromNode(node.filters_trace);
+			if (record.filters_trace) extractFromNode(record.filters_trace);
 		};
 
 		if (decisionTrace) {
@@ -2407,13 +2390,13 @@ export const PositionChartModal: React.FC<PositionChartModalProps> = ({
 					maxValue = Math.max(maxValue, exitPriceRef.current);
 				}
 
-				extractedIndicatorsRef.current.localLevels.forEach((lvl: any) => {
+				extractedIndicatorsRef.current.localLevels.forEach((lvl) => {
 					if (lvl.price) {
 						minValue = Math.min(minValue, lvl.price);
 						maxValue = Math.max(maxValue, lvl.price);
 					}
 				});
-				extractedIndicatorsRef.current.significantLevels.forEach((lvl: any) => {
+				extractedIndicatorsRef.current.significantLevels.forEach((lvl) => {
 					if (lvl.price) {
 						minValue = Math.min(minValue, lvl.price);
 						maxValue = Math.max(maxValue, lvl.price);
@@ -2532,7 +2515,7 @@ export const PositionChartModal: React.FC<PositionChartModalProps> = ({
 			time: (k.time > 1000000000000
 				? Math.floor(k.time / 1000)
 				: k.time) as Time,
-			value: Number((k as any).volume || 0),
+			value: Number((k as { volume?: number }).volume || 0),
 			color: k.close >= k.open ? "rgba(34, 197, 94, 0.5)" : "rgba(239, 68, 68, 0.5)",
 		}));
 		volumeSeries.setData(volumeData);
@@ -2808,7 +2791,7 @@ export const PositionChartModal: React.FC<PositionChartModalProps> = ({
 					time: (k.time > 1000000000000
 						? Math.floor(k.time / 1000)
 						: k.time) as Time,
-					value: Number((k as any).volume || 0),
+					value: Number((k as { volume?: number }).volume || 0),
 					color: k.close >= k.open ? "rgba(34, 197, 94, 0.5)" : "rgba(239, 68, 68, 0.5)",
 				}));
 				volumeSeriesRef.current.setData(volumeData);

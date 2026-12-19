@@ -42,8 +42,30 @@ const processImageFile = (file: File): Promise<SelectedImage> => {
 	});
 };
 
+// react-markdown hands every renderer the AST node alongside the DOM props.
+// The node must never reach the DOM element, so it is dropped before spreading.
+const omitNode = <T extends { node?: unknown }>({ node, ...rest }: T) => {
+	void node;
+	return rest;
+};
+
+// Raw strategy JSON streamed by the autopilot: it carries a top-level
+// strategy_name and may wrap the config in config_data.
+type AutopilotStrategyJson = {
+	strategy_name?: string;
+	config_data?: Record<string, unknown>;
+	[key: string]: unknown;
+};
+
+// KPI block streamed alongside the final autopilot result.
+interface AutopilotKpis {
+	pnl?: number;
+	win_rate?: number;
+	max_dd?: number;
+}
+
 interface AutopilotTerminalProps {
-	onStrategyGenerated: (strategyJson: Record<string, any>) => void;
+	onStrategyGenerated: (strategyJson: Record<string, unknown>) => void;
 	setIsAutopilotRunning: (running: boolean) => void;
 	setActiveIteration: (iteration: number) => void;
 }
@@ -77,7 +99,7 @@ export const AutopilotTerminal: React.FC<AutopilotTerminalProps> = ({
 		try {
 			const saved = localStorage.getItem("autopilot_logs");
 			return saved ? JSON.parse(saved) : [];
-		} catch (e) {
+		} catch {
 			return [];
 		}
 	});
@@ -85,25 +107,25 @@ export const AutopilotTerminal: React.FC<AutopilotTerminalProps> = ({
 		try {
 			const saved = localStorage.getItem("autopilot_results");
 			return saved ? JSON.parse(saved) : [];
-		} catch (e) {
+		} catch {
 			return [];
 		}
 	});
 	const [currentStatus, setCurrentStatus] = useState<string>("idle");
-	const [currentIteration, setCurrentIteration] = useState(0);
-	const [finalStrategy, setFinalStrategy] = useState<Record<string, any> | null>(() => {
+	const [, setCurrentIteration] = useState(0);
+	const [finalStrategy, setFinalStrategy] = useState<AutopilotStrategyJson | null>(() => {
 		try {
 			const saved = localStorage.getItem("autopilot_final_strategy");
 			return saved ? JSON.parse(saved) : null;
-		} catch (e) {
+		} catch {
 			return null;
 		}
 	});
-	const [finalKpis, setFinalKpis] = useState<any | null>(() => {
+	const [finalKpis, setFinalKpis] = useState<AutopilotKpis | null>(() => {
 		try {
 			const saved = localStorage.getItem("autopilot_final_kpis");
 			return saved ? JSON.parse(saved) : null;
-		} catch (e) {
+		} catch {
 			return null;
 		}
 	});
@@ -236,7 +258,7 @@ export const AutopilotTerminal: React.FC<AutopilotTerminalProps> = ({
 			if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
 				try {
 					accessToken = JSON.parse(trimmed).access_token || trimmed;
-				} catch (e) {
+				} catch {
 					accessToken = trimmed;
 				}
 			} else {
@@ -250,7 +272,7 @@ export const AutopilotTerminal: React.FC<AutopilotTerminalProps> = ({
 
 		ws.onopen = () => {
 			addLog("Link established. Triggering agent loop...", "success");
-			const payload: Record<string, any> = {
+			const payload: Record<string, unknown> = {
 				action: "autopilot_run",
 				prompt: prompt,
 				max_iterations: maxIterations,
@@ -320,7 +342,7 @@ export const AutopilotTerminal: React.FC<AutopilotTerminalProps> = ({
 			}
 		};
 
-		ws.onerror = (err) => {
+		ws.onerror = () => {
 			addLog("Connection link error.", "error");
 			stopAutopilot(true);
 		};
@@ -476,15 +498,15 @@ export const AutopilotTerminal: React.FC<AutopilotTerminalProps> = ({
 								}`}>
 									<ReactMarkdown
 										components={{
-											p: ({ node, ...props }) => <span className="block mb-1 last:mb-0 whitespace-pre-wrap" {...props} />,
-											ul: ({ node, ...props }) => <ul className="list-disc pl-4 space-y-0.5" {...props} />,
-											ol: ({ node, ...props }) => <ol className="list-decimal pl-4 space-y-0.5" {...props} />,
-											li: ({ node, ...props }) => <li className="mb-0.5 whitespace-pre-wrap" {...props} />,
-											h1: ({ node, ...props }) => <h1 className="block text-sm font-bold text-white mt-1.5 mb-1 whitespace-pre-wrap" {...props} />,
-											h2: ({ node, ...props }) => <h2 className="block text-xs font-bold text-white mt-1 mb-1 whitespace-pre-wrap" {...props} />,
-											h3: ({ node, ...props }) => <h3 className="block text-xs font-semibold text-white mt-1 mb-0.5 whitespace-pre-wrap" {...props} />,
-											strong: ({ node, ...props }) => <strong className="font-bold text-white" {...props} />,
-											a: ({ node, ...props }) => <a className="text-primary hover:underline" target="_blank" rel="noopener noreferrer" {...props} />,
+											p: (props) => <span className="block mb-1 last:mb-0 whitespace-pre-wrap" {...omitNode(props)} />,
+											ul: (props) => <ul className="list-disc pl-4 space-y-0.5" {...omitNode(props)} />,
+											ol: (props) => <ol className="list-decimal pl-4 space-y-0.5" {...omitNode(props)} />,
+											li: (props) => <li className="mb-0.5 whitespace-pre-wrap" {...omitNode(props)} />,
+											h1: (props) => <h1 className="block text-sm font-bold text-white mt-1.5 mb-1 whitespace-pre-wrap" {...omitNode(props)} />,
+											h2: (props) => <h2 className="block text-xs font-bold text-white mt-1 mb-1 whitespace-pre-wrap" {...omitNode(props)} />,
+											h3: (props) => <h3 className="block text-xs font-semibold text-white mt-1 mb-0.5 whitespace-pre-wrap" {...omitNode(props)} />,
+											strong: (props) => <strong className="font-bold text-white" {...omitNode(props)} />,
+											a: (props) => <a className="text-primary hover:underline" target="_blank" rel="noopener noreferrer" {...omitNode(props)} />,
 										}}
 									>
 										{log.message}
@@ -546,8 +568,8 @@ export const AutopilotTerminal: React.FC<AutopilotTerminalProps> = ({
 						<div className="flex gap-4 font-mono">
 							<div>
 								<div className="text-[9px] text-muted-foreground">PnL</div>
-								<div className={`text-sm font-bold ${finalKpis?.pnl > 0 ? "text-profit" : "text-loss"}`}>
-									{finalKpis?.pnl > 0 ? "+" : ""}{finalKpis?.pnl?.toFixed(2)}%
+								<div className={`text-sm font-bold ${(finalKpis?.pnl ?? 0) > 0 ? "text-profit" : "text-loss"}`}>
+									{(finalKpis?.pnl ?? 0) > 0 ? "+" : ""}{finalKpis?.pnl?.toFixed(2)}%
 								</div>
 							</div>
 							<div>
