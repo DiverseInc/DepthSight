@@ -308,3 +308,59 @@ def test_the_schema_refuses_a_status_that_disagrees_with_the_value():
                 },
             }
         )
+
+    # A value whose status was simply left out of the map. An absent entry is
+    # not permission to publish an unlabelled number.
+    with pytest.raises(ValidationError):
+        SystemMetrics(
+            **{
+                "average_response_time_ms": None,
+                "uptime_30_days_percent": None,
+                "error_rate_24h": None,
+                "metric_status": {
+                    "average_response_time_ms": "not_collected",
+                    "uptime_30_days_percent": "not_collected",
+                    "error_rate_24h": "not_collected",
+                },
+                "total_requests_24h": 1234567,
+            }
+        )
+
+
+def test_the_guard_also_runs_on_the_http_response_path():
+    """The check must not be a rule that only applies in the test file.
+
+    The endpoint declares `response_model=schemas.SystemMetrics`, so FastAPI
+    validates the dict it returns against that model -- which means the
+    validator runs for every real request, not only when a test constructs the
+    model by hand. This builds the same kind of route and proves the guard
+    fires on the wire: an inconsistent payload is refused rather than served.
+    """
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+
+    @app.get("/m", response_model=SystemMetrics)
+    async def metrics():
+        # Exactly the shape the old endpoint served: a number the platform
+        # says it never collected.
+        return {
+            "average_response_time_ms": None,
+            "uptime_30_days_percent": None,
+            "total_requests_24h": 1234567,
+            "error_rate_24h": None,
+            "metric_status": {
+                "average_response_time_ms": "not_collected",
+                "uptime_30_days_percent": "not_collected",
+                "total_requests_24h": "not_collected",
+                "error_rate_24h": "not_collected",
+            },
+        }
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.get("/m")
+
+    assert response.status_code != 200, (
+        "the inconsistent payload was served instead of being refused"
+    )
