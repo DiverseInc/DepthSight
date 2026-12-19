@@ -11,6 +11,7 @@ from sqlalchemy import update
 from .. import crud, models, schemas, ai_assistant
 from ..auth import get_current_user
 from ..database import get_db
+from ..errors import PublicDetailHTTPException
 from ..redis_client import get_redis_client
 from ..dependencies import require_permission, is_strategy_kline_only
 from ..gamification import grant_achievement
@@ -894,7 +895,7 @@ async def start_strategy_instance(
             f"Failed to publish START_STRATEGY for config {config_id}. Error: {e}",
             exc_info=True,
         )
-        raise HTTPException(
+        raise PublicDetailHTTPException(
             status_code=503, detail="Failed to send start strategy command to the bot."
         )
 
@@ -983,7 +984,7 @@ async def stop_strategy_instance(
             f"Failed to publish STOP_STRATEGY for instance {instance_id}. Error: {e}",
             exc_info=True,
         )
-        raise HTTPException(
+        raise PublicDetailHTTPException(
             status_code=503, detail="Failed to send stop strategy command to the bot."
         )
 
