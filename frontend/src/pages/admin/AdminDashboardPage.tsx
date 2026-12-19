@@ -34,6 +34,10 @@ import {
 } from "@/components/ui/chart";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
+	formatSystemMetric,
+	systemMetricVerdictClass,
+} from "@/lib/systemMetric";
+import {
 	useAdminAffiliates,
 	useAdminDashboardStats,
 	useAdminErrorLogs,
@@ -424,29 +428,29 @@ const AdminDashboardPage: React.FC = () => {
 								<div className="flex items-center justify-between py-1.5 border-b">
 									<span className="text-sm font-medium">Uptime (30d)</span>
 									<span
-										className={`text-sm font-bold ${sysMetrics.uptime_30_days_percent >= 99 ? "text-emerald-600" : sysMetrics.uptime_30_days_percent >= 95 ? "text-amber-600" : "text-red-600"}`}
+										className={`text-sm font-bold ${systemMetricVerdictClass(sysMetrics.uptime_30_days_percent, (measured) => measured >= 99 ? "text-emerald-600" : measured >= 95 ? "text-amber-600" : "text-red-600")}`}
 									>
-										{sysMetrics.uptime_30_days_percent.toFixed(2)}%
+										{formatSystemMetric(sysMetrics.uptime_30_days_percent, (measured) => measured.toFixed(2), "%")}
 									</span>
 								</div>
 								<div className="flex items-center justify-between py-1.5 border-b">
 									<span className="text-sm font-medium">Avg response</span>
 									<span className="text-sm text-muted-foreground">
-										{sysMetrics.average_response_time_ms.toFixed(0)} ms
+										{formatSystemMetric(sysMetrics.average_response_time_ms, (measured) => measured.toFixed(0), " ms")}
 									</span>
 								</div>
 								<div className="flex items-center justify-between py-1.5 border-b">
 									<span className="text-sm font-medium">Requests (24h)</span>
 									<span className="text-sm text-muted-foreground">
-										{sysMetrics.total_requests_24h.toLocaleString()}
+										{formatSystemMetric(sysMetrics.total_requests_24h, (measured) => measured.toLocaleString())}
 									</span>
 								</div>
 								<div className="flex items-center justify-between py-1.5">
 									<span className="text-sm font-medium">Error rate (24h)</span>
 									<span
-										className={`text-sm font-bold ${sysMetrics.error_rate_24h < 1 ? "text-emerald-600" : sysMetrics.error_rate_24h < 5 ? "text-amber-600" : "text-red-600"}`}
+										className={`text-sm font-bold ${systemMetricVerdictClass(sysMetrics.error_rate_24h, (measured) => measured < 1 ? "text-emerald-600" : measured < 5 ? "text-amber-600" : "text-red-600")}`}
 									>
-										{sysMetrics.error_rate_24h.toFixed(2)}%
+										{formatSystemMetric(sysMetrics.error_rate_24h, (measured) => measured.toFixed(2), "%")}
 									</span>
 								</div>
 							</div>

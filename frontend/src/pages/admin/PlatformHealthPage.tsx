@@ -19,6 +19,10 @@ import {
 } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/Spinner";
 import {
+	formatSystemMetric,
+	systemMetricVerdictClass,
+} from "@/lib/systemMetric";
+import {
 	useAdminErrorLogs,
 	useAdminSystemMetrics,
 	useSystemStatus,
@@ -225,13 +229,15 @@ const PlatformHealthPage: React.FC = () => {
 									Average Response Time
 								</span>
 								<span className="text-sm text-muted-foreground">
-									{systemMetrics.average_response_time_ms.toFixed(0)}ms
+									{formatSystemMetric(systemMetrics.average_response_time_ms, (measured) => measured.toFixed(0), "ms")}
 								</span>
 							</div>
 							<div className="flex justify-between items-center py-3 border-b">
 								<span className="text-sm font-medium">Uptime (30 days)</span>
-								<span className="text-sm text-green-600 font-medium">
-									{systemMetrics.uptime_30_days_percent.toFixed(2)}%
+								<span
+									className={`text-sm font-medium ${systemMetricVerdictClass(systemMetrics.uptime_30_days_percent, (measured) => measured >= 99 ? "text-green-600" : measured >= 95 ? "text-amber-600" : "text-red-600")}`}
+								>
+									{formatSystemMetric(systemMetrics.uptime_30_days_percent, (measured) => measured.toFixed(2), "%")}
 								</span>
 							</div>
 							<div className="flex justify-between items-center py-3 border-b">
@@ -239,13 +245,13 @@ const PlatformHealthPage: React.FC = () => {
 									Total Requests (24h)
 								</span>
 								<span className="text-sm text-muted-foreground">
-									{systemMetrics.total_requests_24h.toLocaleString()}
+									{formatSystemMetric(systemMetrics.total_requests_24h, (measured) => measured.toLocaleString())}
 								</span>
 							</div>
 							<div className="flex justify-between items-center py-3">
 								<span className="text-sm font-medium">Error Rate (24h)</span>
 								<span className="text-sm text-muted-foreground">
-									{systemMetrics.error_rate_24h.toFixed(2)}%
+									{formatSystemMetric(systemMetrics.error_rate_24h, (measured) => measured.toFixed(2), "%")}
 								</span>
 							</div>
 						</div>

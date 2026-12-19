@@ -2865,10 +2865,56 @@ class SystemStatus(BaseModel):
 
 
 class SystemMetrics(BaseModel):
-    average_response_time_ms: float
-    uptime_30_days_percent: float
-    total_requests_24h: int
-    error_rate_24h: float
+    """Platform metrics, as measured -- or explicitly not measured.
+
+    Every field is Optional and is None when the platform could not measure
+    it. None means "not collected": it never means zero, and it is never
+    replaced by a placeholder, a default or an estimate. A console that
+    reports a reading it never took is stating something false about the
+    production system.
+
+    `metric_status` names the state of each metric, keyed by field name:
+    "measured" when the value is a real measurement, "not_collected" when
+    the platform does not collect that metric at all. A null with no
+    status is indistinguishable from a broken client.
+    """
+
+    average_response_time_ms: Optional[float] = Field(
+        None,
+        description=(
+            "Mean time the API took to answer the requests it handled in the "
+            "last 24 hours. Null when the platform does not collect it."
+        ),
+    )
+    uptime_30_days_percent: Optional[float] = Field(
+        None,
+        description=(
+            "Share of the last 30 days in which the API was demonstrably up. "
+            "Null when the platform does not collect it."
+        ),
+    )
+    total_requests_24h: Optional[int] = Field(
+        None,
+        description=(
+            "Requests the API handled in the last 24 hours. Null when the "
+            "platform does not collect it."
+        ),
+    )
+    error_rate_24h: Optional[float] = Field(
+        None,
+        description=(
+            "Percentage of those responses that failed. Null when the "
+            "platform does not collect it."
+        ),
+    )
+    metric_status: Dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "State of each metric, keyed by field name: 'measured' when the "
+            "value is a real measurement, 'not_collected' when the platform "
+            "does not collect that metric."
+        ),
+    )
 
 
 # FIX 2026-09-20: candle-flow health endpoint schemas.
