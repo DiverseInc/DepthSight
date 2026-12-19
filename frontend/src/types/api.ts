@@ -1218,10 +1218,17 @@ export interface MarketSentimentStat {
 }
 
 export interface SystemMetrics {
-	average_response_time_ms: number;
-	uptime_30_days_percent: number;
-	total_requests_24h: number;
-	error_rate_24h: number;
+	/**
+	 * A null metric was NOT measured: the platform does not collect it.
+	 * It is never zero, and it is never a placeholder value -- render it
+	 * as unknown, not as a reading.
+	 */
+	average_response_time_ms: number | null;
+	uptime_30_days_percent: number | null;
+	total_requests_24h: number | null;
+	error_rate_24h: number | null;
+	/** Per-metric state, keyed by field name: "measured" or "not_collected". */
+	metric_status: Record<string, string>;
 }
 
 // --- Types for the Affiliate Program (Admin) ---
