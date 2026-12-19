@@ -36,8 +36,8 @@
     {
       "label": "M3: an unknown plan key resolves to an unlimited AI Assistant quota",
       "file": "api/plans.py",
-      "needle": "            return copy.deepcopy(_UNKNOWN_PLAN)",
-      "replace": "            return copy.deepcopy({\"permissions\": [], \"quotas\": {\"use_ai_assistant_per_day\": -1}})"
+      "needle": "        return copy.deepcopy(_UNKNOWN_PLAN)",
+      "replace": "        return copy.deepcopy({\"permissions\": [], \"quotas\": {\"use_ai_assistant_per_day\": -1}})"
     }
   ]
 }
