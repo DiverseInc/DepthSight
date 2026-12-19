@@ -326,6 +326,19 @@ def test_the_schema_refuses_a_status_that_disagrees_with_the_value():
             }
         )
 
+    # A status for a metric this response does not carry. The map describes
+    # the metrics that are there; it may not invent one.
+    with pytest.raises(ValidationError):
+        SystemMetrics(
+            **{
+                **honest,
+                "metric_status": {
+                    **honest["metric_status"],
+                    "requests_24h": "measured",
+                },
+            }
+        )
+
 
 def test_the_guard_also_runs_on_the_http_response_path():
     """The check must not be a rule that only applies in the test file.

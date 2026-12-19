@@ -2958,6 +2958,13 @@ class SystemMetrics(BaseModel):
                     f"{key} has a value but its metric_status is {status!r}: "
                     f"a value may only be published as 'measured'"
                 )
+        for key in self.metric_status:
+            if key not in values:
+                raise ValueError(
+                    f"metric_status names {key!r}, which is not one of the "
+                    f"metrics this response carries: a status may only "
+                    f"describe a metric that is actually there"
+                )
         return self
 
 
