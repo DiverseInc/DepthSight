@@ -2865,10 +2865,113 @@ class SystemStatus(BaseModel):
 
 
 class SystemMetrics(BaseModel):
-    average_response_time_ms: float
-    uptime_30_days_percent: float
-    total_requests_24h: int
-    error_rate_24h: float
+    """Platform metrics, as measured -- or explicitly not measured.
+
+    Every field is Optional and is None when the platform could not measure
+    it. None means "not collected": it never means zero, and it is never
+    replaced by a placeholder, a default or an estimate. A console that
+    reports a reading it never took is stating something false about the
+    production system.
+
+    `metric_status` names the state of each metric, keyed by field name:
+    "measured" when the value is a real measurement, "not_collected" when
+    the platform does not collect that metric at all. A null with no
+    status is indistinguishable from a broken client.
+    """
+
+    average_response_time_ms: Optional[float] = Field(
+        None,
+        description=(
+            "Mean time the API took to answer the requests it handled in the "
+            "last 24 hours. Null when the platform does not collect it."
+        ),
+    )
+    uptime_30_days_percent: Optional[float] = Field(
+        None,
+        description=(
+            "Share of the last 30 days in which the API was demonstrably up. "
+            "Null when the platform does not collect it."
+        ),
+    )
+    total_requests_24h: Optional[int] = Field(
+        None,
+        description=(
+            "Requests the API handled in the last 24 hours. Null when the "
+            "platform does not collect it."
+        ),
+    )
+    error_rate_24h: Optional[float] = Field(
+        None,
+        description=(
+            "Percentage of those responses that failed. Null when the "
+            "platform does not collect it."
+        ),
+    )
+    metric_status: Dict[str, str] = Field(
+        description=(
+            "State of each metric, keyed by field name: 'measured' when the "
+            "value is a real measurement, 'not_collected' when the platform "
+            "does not collect that metric. Required, not defaulted: a "
+            "response that omits it cannot say which metrics were never "
+            "collected, and an empty map would leave a null metric "
+            "ambiguous."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def metric_status_must_agree_with_the_values(self):
+        """A metric may not be described as measured when it was not.
+
+        The console decides what to show from the VALUE: a null renders as
+        "Not measured", a number renders as a reading. The status map is the
+        API's own account of the same metric, and the two must not tell the
+        operator different stories. A map that says "measured" beside a null
+        value would claim a measurement that never happened, and a number
+        beside "not_collected" would publish a reading the platform says it
+        never took.
+
+        The endpoint builds the values and the map together, so this never
+        fires in normal operation. It is here so that a future endpoint which
+        forgets one of the two fails loudly, at the schema boundary, instead
+        of shipping a response that quietly mislabels a metric.
+        """
+        values = {
+            "average_response_time_ms": self.average_response_time_ms,
+            "uptime_30_days_percent": self.uptime_30_days_percent,
+            "total_requests_24h": self.total_requests_24h,
+            "error_rate_24h": self.error_rate_24h,
+        }
+        missing = [key for key in values if key not in self.metric_status]
+        if missing:
+            raise ValueError(
+                f"metric_status does not describe {missing}: a null with no "
+                f"status is indistinguishable from a broken client"
+            )
+        unknown = [key for key in self.metric_status if key not in values]
+        if unknown:
+            raise ValueError(
+                f"metric_status names {unknown}, which is not one of the "
+                f"metrics this response carries: a status may only describe "
+                f"a metric that is actually there"
+            )
+        for key, value in values.items():
+            status = self.metric_status[key]
+            if status not in ("measured", "not_collected"):
+                raise ValueError(
+                    f"{key} has an unknown metric_status {status!r}: expected "
+                    f"'measured' or 'not_collected'"
+                )
+            if value is None:
+                if status == "measured":
+                    raise ValueError(
+                        f"{key} is null but its metric_status says it was measured"
+                    )
+            elif status != "measured":
+                raise ValueError(
+                    f"{key} has a value but its metric_status is {status!r}: "
+                    f"a value may only be published as 'measured'"
+                )
+        return self
 
 
 # FIX 2026-09-20: candle-flow health endpoint schemas.
