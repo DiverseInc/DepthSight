@@ -245,6 +245,28 @@ async def test_a_4xx_body_is_byte_for_byte_unchanged():
     assert response.body == b'{"error":"Task not found in DB","detail":null}'
 
 
+@pytest.mark.parametrize("status_code", [200, 404, 499, 600, 700])
+def test_a_status_outside_the_5xx_range_is_refused(status_code):
+    """The opt-in is for 5xx and nothing else, at BOTH ends of the range.
+
+    A status below 500 is a client error and must keep the normal body shape.
+    A status above 599 is not a real HTTP status at all: it would answer the
+    client with a code no browser, proxy or HTTP library knows how to read.
+    Both are refused at construction, in the same place the detail is.
+    """
+    with pytest.raises(ValueError):
+        PublicDetailHTTPException(status_code=status_code, detail=SAFE_DETAIL)
+
+
+@pytest.mark.parametrize("status_code", [500, 502, 503, 599])
+def test_every_status_inside_the_5xx_range_is_accepted(status_code):
+    """The whole 5xx range is usable -- the guard is not too narrow."""
+    exc = PublicDetailHTTPException(status_code=status_code, detail=SAFE_DETAIL)
+
+    assert exc.status_code == status_code
+    assert exc.detail == SAFE_DETAIL
+
+
 # ---------------------------------------------------------------------------
 # 3. The construction-time gates: the security boundary
 # ---------------------------------------------------------------------------
@@ -473,6 +495,44 @@ def test_every_call_site_passes_a_registered_reason():
         elif value not in PUBLISHABLE_5XX_DETAILS:
             offenders.append(f"{rel}: {value!r} is not registered")
     assert not offenders, "; ".join(offenders)
+
+
+def test_each_call_site_publishes_its_own_reason():
+    """A call site must publish the reason that describes ITS condition.
+
+    `test_the_strategy_command_sites_publish_their_reason` proves that all four
+    reasons are present in the file and that four opt-in sites exist. This
+    proves WHICH site publishes WHICH reason: a refused start must never be
+    reported as a refused stop, and a count of four opt-in sites cannot tell
+    two reasons apart.
+    """
+    source = (API_DIR / "routes" / "strategies.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+
+    reasons_by_function = {}
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        found = set()
+        for call in ast.walk(node):
+            if not isinstance(call, ast.Call):
+                continue
+            if getattr(call.func, "id", None) != "PublicDetailHTTPException":
+                continue
+            detail = _detail_argument(call)
+            if isinstance(detail, ast.Name):
+                found.add(detail.id)
+        if found:
+            reasons_by_function[node.name] = found
+
+    assert reasons_by_function["start_strategy_instance"] == {
+        "REASON_DYNAMIC_SELECTION_UNAVAILABLE",
+        "REASON_REGIME_STOP_UNAVAILABLE",
+        "REASON_START_COMMAND_FAILED",
+    }
+    assert reasons_by_function["stop_strategy_instance"] == {
+        "REASON_STOP_COMMAND_FAILED",
+    }
 
 
 def test_the_strategy_command_sites_publish_their_reason():

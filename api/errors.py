@@ -113,9 +113,14 @@ class PublicDetailHTTPException(HTTPException):
     """
 
     def __init__(self, status_code: int, detail: str) -> None:
-        if not isinstance(status_code, int) or status_code < 500:
+        # 5xx AND ONLY 5xx, both ends of the range. A status below 500 is a
+        # client error and must keep the normal body shape. A status above 599
+        # is not a real HTTP status at all: it would answer the client with a
+        # code no browser, proxy or HTTP library knows how to read. Both are
+        # refused here, at construction, for the same reason the detail is.
+        if not isinstance(status_code, int) or not (500 <= status_code < 600):
             raise ValueError(
-                "PublicDetailHTTPException is for 5xx only; a "
+                "PublicDetailHTTPException is for 5xx only (500-599); "
                 f"{status_code!r} must raise HTTPException so the body shape "
                 "stays byte-for-byte unchanged."
             )

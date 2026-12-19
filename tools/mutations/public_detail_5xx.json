@@ -57,6 +57,8 @@
     "     refusal is masked again;",
     "  J  the regime-change-stop refusal stops opting in, so main's own loud",
     "     refusal is masked again.",
+    "  K  the START-command site publishes the STOP-command reason, so a",
+    "     refused start is reported as a refused stop;",
     "",
     "BASELINE FIRST: tests/test_public_detail_5xx.py must be GREEN before a",
     "mutant means anything. Run with:",
@@ -111,7 +113,7 @@
     {
       "label": "H: the constructor's 5xx-only check is removed, so the opt-in can change a 4xx body",
       "file": "api/errors.py",
-      "needle": "        if not isinstance(status_code, int) or status_code < 500:\n            raise ValueError(\n                \"PublicDetailHTTPException is for 5xx only; a \"\n                f\"{status_code!r} must raise HTTPException so the body shape \"\n                \"stays byte-for-byte unchanged.\"\n            )",
+      "needle": "        if not isinstance(status_code, int) or not (500 <= status_code < 600):\n            raise ValueError(\n                \"PublicDetailHTTPException is for 5xx only (500-599); \"\n                f\"{status_code!r} must raise HTTPException so the body shape \"\n                \"stays byte-for-byte unchanged.\"\n            )",
       "replace": "        # MUTANT: the 5xx-only check is removed"
     },
     {
@@ -125,6 +127,12 @@
       "file": "api/routes/strategies.py",
       "needle": "        raise PublicDetailHTTPException(\n            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,\n            detail=REASON_REGIME_STOP_UNAVAILABLE,\n        )",
       "replace": "        raise HTTPException(\n            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,\n            detail=REASON_REGIME_STOP_UNAVAILABLE,\n        )"
+    },
+    {
+      "label": "K: the START-command site publishes the STOP-command reason, so a refused start is reported as a refused stop",
+      "file": "api/routes/strategies.py",
+      "needle": "        raise PublicDetailHTTPException(\n            status_code=503, detail=REASON_START_COMMAND_FAILED\n        )",
+      "replace": "        raise PublicDetailHTTPException(\n            status_code=503, detail=REASON_STOP_COMMAND_FAILED\n        )"
     }
   ]
 }
