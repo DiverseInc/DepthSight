@@ -34,9 +34,12 @@ These tests drive the REAL endpoint through the REAL admin authorisation,
 so they assert on what an operator's browser actually receives.
 """
 
+import pytest
 from httpx import AsyncClient
 
 from api import models
+from api.schemas import SystemMetrics
+from pydantic import ValidationError
 
 METRICS_PATH = "/api/v1/admin/health/metrics"
 
@@ -245,3 +248,63 @@ def test_the_placeholder_literal_is_gone_from_the_served_code():
     assert not offenders, (
         f"the placeholder literal {PLACEHOLDER_LITERAL} is back in: {offenders}"
     )
+
+
+def test_the_schema_refuses_a_status_that_disagrees_with_the_value():
+    """The API must not be able to publish a metric it describes wrongly.
+
+    The console shows "Not measured" for a null value and a reading for a
+    value that is present, so a response whose status map disagrees with its
+    own values would tell the operator two different things about the same
+    metric: the map would claim "measured" beside a null, or a number would
+    sit beside "not_collected". The schema refuses to build such a response,
+    so the endpoint cannot ship one.
+    """
+    honest = {
+        "average_response_time_ms": None,
+        "uptime_30_days_percent": None,
+        "total_requests_24h": None,
+        "error_rate_24h": None,
+        "metric_status": {
+            "average_response_time_ms": "not_collected",
+            "uptime_30_days_percent": "not_collected",
+            "total_requests_24h": "not_collected",
+            "error_rate_24h": "not_collected",
+        },
+    }
+
+    # The honest response still validates.
+    SystemMetrics(**honest)
+
+    # A value the platform says it never collected.
+    with pytest.raises(ValidationError):
+        SystemMetrics(
+            **{
+                **honest,
+                "total_requests_24h": 1234567,
+            }
+        )
+
+    # A measurement that was never made.
+    with pytest.raises(ValidationError):
+        SystemMetrics(
+            **{
+                **honest,
+                "metric_status": {
+                    **honest["metric_status"],
+                    "total_requests_24h": "measured",
+                },
+            }
+        )
+
+    # A status nobody defined.
+    with pytest.raises(ValidationError):
+        SystemMetrics(
+            **{
+                **honest,
+                "metric_status": {
+                    **honest["metric_status"],
+                    "total_requests_24h": "probably",
+                },
+            }
+        )

@@ -2918,6 +2918,48 @@ class SystemMetrics(BaseModel):
         ),
     )
 
+    @model_validator(mode="after")
+    def metric_status_must_agree_with_the_values(self):
+        """A metric may not be described as measured when it was not.
+
+        The console decides what to show from the VALUE: a null renders as
+        "Not measured", a number renders as a reading. The status map is the
+        API's own account of the same metric, and the two must not tell the
+        operator different stories. A map that says "measured" beside a null
+        value would claim a measurement that never happened, and a number
+        beside "not_collected" would publish a reading the platform says it
+        never took.
+
+        The endpoint builds the values and the map together, so this never
+        fires in normal operation. It is here so that a future endpoint which
+        forgets one of the two fails loudly, at the schema boundary, instead
+        of shipping a response that quietly mislabels a metric.
+        """
+        values = {
+            "average_response_time_ms": self.average_response_time_ms,
+            "uptime_30_days_percent": self.uptime_30_days_percent,
+            "total_requests_24h": self.total_requests_24h,
+            "error_rate_24h": self.error_rate_24h,
+        }
+        for key, value in values.items():
+            status = self.metric_status.get(key)
+            if status is not None and status not in ("measured", "not_collected"):
+                raise ValueError(
+                    f"{key} has an unknown metric_status {status!r}: expected "
+                    f"'measured' or 'not_collected'"
+                )
+            if value is None:
+                if status == "measured":
+                    raise ValueError(
+                        f"{key} is null but its metric_status says it was measured"
+                    )
+            elif status != "measured":
+                raise ValueError(
+                    f"{key} has a value but its metric_status is {status!r}: "
+                    f"a value may only be published as 'measured'"
+                )
+        return self
+
 
 # FIX 2026-09-20: candle-flow health endpoint schemas.
 # Each entry describes a single (exchange, market_type, symbol, timeframe)
