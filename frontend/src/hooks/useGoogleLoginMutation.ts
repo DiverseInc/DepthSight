@@ -53,7 +53,7 @@ export const useGoogleLoginMutation = () => {
 			await login(data);
 			toast({ title: t("cardTitle"), description: t("toastSuccess") });
 		},
-		onError: (_error: Error) => {
+		onError: () => {
 			toast({
 				variant: "destructive",
 				title: t("toastFailureTitle"),
