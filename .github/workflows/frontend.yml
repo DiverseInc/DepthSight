@@ -1,0 +1,77 @@
+name: Frontend toolchain
+
+# WHY THIS WORKFLOW EXISTS
+# The repo had ZERO CI coverage for the frontend toolchain: the only two
+# workflows were "Run Pytest" (pytest only) and "CLA Assistant". Neither
+# mentions npm, node, vite or the frontend, so a broken frontend build
+# (missing lockfile sync, lint regression, type error, failing vitest
+# suite, dead vite build) could land on main silently. This workflow is
+# the gate that makes those five failures visible.
+#
+# WHY frontend/.npmrc EXISTS
+# `npm ci` fails with ERESOLVE on npm 10 (node:22-alpine, which is what
+# frontend/Dockerfile.prod and tools/build_frontend_linux.sh use):
+#   peerOptional typescript@"^5" from react-i18next@15.7.0
+#   vs the root's typescript@6.0.2
+# The repo already installs this way everywhere else -- Dockerfile.prod
+# line 7 is `npm install --legacy-peer-deps` and tools/build_frontend_linux.sh
+# line 63 is `npm install --legacy-peer-deps --no-audit --no-fund`. Putting
+# `legacy-peer-deps=true` in frontend/.npmrc makes the repo's own documented
+# install method the DEFAULT, so `npm ci` here and the Docker production
+# build install the exact same dependency tree and cannot drift apart again.
+# It also makes the check reproducible on npm 10 AND npm 11.
+
+on:
+  pull_request:
+  push:
+    branches: [ main ]
+
+jobs:
+  frontend:
+    name: Frontend toolchain
+    runs-on: ubuntu-latest
+
+    # Every npm command below runs inside frontend/. setup-node's cache
+    # input is pointed at frontend/package-lock.json for the same reason:
+    # the lockfile that `npm ci` consumes lives in frontend/, not the root.
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # A non-zero exit from any `run` step fails the job. There is
+      # deliberately no error-tolerance flag anywhere in this workflow:
+      # these five commands ARE the gate.
+
+      - name: Install dependencies (npm ci)
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm run test
+
+      - name: Build
+        run: npm run build
+
+      - name: Upload frontend dist
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+          retention-days: 14
