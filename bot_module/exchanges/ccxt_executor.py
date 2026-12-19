@@ -11,6 +11,7 @@ import ccxt.pro as ccxtpro
 
 
 from bot_module import config
+from bot_module.symbol_identity import canonical_market_symbol
 
 logger = logging.getLogger("bot_module.exchanges.ccxt_executor")
 
@@ -1917,20 +1918,23 @@ class CcxtExecutor:
 
     @staticmethod
     def _to_legacy_symbol(symbol: Optional[str]) -> str:
-        if not symbol:
-            return ""
-        s = symbol.replace("/", "").replace(":USDT", "").replace(":USDC", "").upper()
-        # Handle OKX-native format with dashes: "BTC-USDT" -> "BTCUSDT",
-        # "BTC-USDT-SWAP" -> "BTCUSDT". Some ccxt OKX paths return native
-        # instrument IDs instead of unified symbols. Without this normalization,
-        # valid_symbols ends up as {"BTC", "ETH", ...} (just the base asset)
-        # because the previous attempt stripped "-USDT-SWAP" (10 chars) and
-        # "-USDT" (5 chars) entirely, leaving just the base. Strategy configs
-        # send Binance-format symbols (BTCUSDT) which then fail DataSubEnsure.
-        s = s.replace("-", "")
-        if s.endswith("SWAP"):
-            s = s[:-4]
-        return s
+        """Map any spelling of a market to its canonical legacy label.
+
+        "BTC-USDT" -> "BTCUSDT", "BTC-USDT-SWAP" -> "BTCUSDT". Some ccxt OKX
+        paths return native instrument IDs instead of unified symbols.
+        Without this normalization, valid_symbols ends up as {"BTC", "ETH",
+        ...} (just the base asset) because a previous attempt stripped
+        "-USDT-SWAP" (10 chars) and "-USDT" (5 chars) entirely, leaving just
+        the base. Strategy configs send Binance-format symbols (BTCUSDT) which
+        then fail DataSubEnsure.
+
+        The rule itself now lives in bot_module/symbol_identity.py so the
+        subscriber, the event matcher and the health panel share ONE
+        definition. This method stays the seam every caller already uses --
+        including the tests that break it on purpose to prove the matcher
+        falls back to a strict comparison.
+        """
+        return canonical_market_symbol(symbol)
 
     @staticmethod
     def _safe_float(value: Any, default: float = 0.0) -> float:

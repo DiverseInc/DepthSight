@@ -1,7 +1,7 @@
 // src/content/kb/KBArticleDialog.tsx
 
 import type React from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -32,25 +32,27 @@ export const KBArticleDialog: React.FC<KBArticleDialogProps> = ({
 	const [content, setContent] = useState<string>("");
 	const [isLoading, setIsLoading] = useState(false);
 
-	const loadContent = useCallback(async () => {
-		if (!article) return;
-		setIsLoading(true);
-		try {
-			const text = await getArticleContent(i18n.language, article.id);
-			setContent(text);
-		} catch (error) {
-			console.error("Error loading KB article:", error);
-			setContent("Error loading content.");
-		} finally {
-			setIsLoading(false);
-		}
-	}, [article, i18n.language]);
-
 	useEffect(() => {
 		if (article && isOpen) {
-			loadContent();
+			// The article text is fetched here, so the state updates belong to
+			// the async load, not to the effect body itself.
+			void (async () => {
+				setIsLoading(true);
+				try {
+					const text = await getArticleContent(
+						i18n.language,
+						article.id,
+					);
+					setContent(text);
+				} catch (error) {
+					console.error("Error loading KB article:", error);
+					setContent("Error loading content.");
+				} finally {
+					setIsLoading(false);
+				}
+			})();
 		}
-	}, [article, isOpen, loadContent]);
+	}, [article, isOpen, i18n.language]);
 
 	return (
 		<Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>

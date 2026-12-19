@@ -10,7 +10,7 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { api } from "../services/api";
+import { api, withErrorReference } from "../services/api";
 import type { AIChatMessage, Message } from "../types";
 
 interface AIChatContextType {
@@ -238,11 +238,11 @@ export const AIChatProvider = ({ children }: { children: ReactNode }) => {
 				strategy_json: response.strategy_json,
 			};
 			setMessages((prev) => [...prev, aiResponseMessage]);
-		} catch {
+		} catch (error) {
 			const errorMessage: Message = {
 				id: `err-${Date.now()}`,
 				role: "ai",
-				content: t("aiChat.errorMessage"),
+				content: withErrorReference(error, t("aiChat.errorMessage")),
 			};
 			setMessages((prev) => [...prev, errorMessage]);
 		} finally {

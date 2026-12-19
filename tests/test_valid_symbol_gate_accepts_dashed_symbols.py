@@ -28,6 +28,20 @@ not fix a dashed config.
 These tests drive the REAL `ensure_subscription` and assert on the streams it
 actually creates. A shape assertion on the gate would not catch a gate that
 compares the wrong two forms.
+
+UPDATE 2026-12-01: the stream key is now the CANONICAL label of the market
+("btcusdt@kline_1m"), not the raw spelling that was requested. One market now
+has exactly one label and one stream -- that is what stopped the production
+duplicate subscription ("BTCUSDT" and "BTC-USDT" both subscribing to the same
+okx instrument, one of them starved, the health panel degraded forever).
+
+What this test still defends, unchanged:
+  * the GATE must accept every spelling of a valid market (the gate compares
+    against the legacy-keyed valid-symbols set);
+  * the gate must still REJECT a symbol that is not in that set;
+  * `_to_legacy_symbol` must never collapse a market to its base asset.
+
+The canonicaliser is the production one, bound below -- not a copy.
 """
 
 import asyncio
@@ -72,10 +86,12 @@ def _task_keys(consumer: DataConsumer):
 def _key_for(consumer: DataConsumer, symbol: str) -> str:
     """Mirror the key ensure_subscription builds, so we assert on the real one.
 
-    Note `ensure_subscription` lowercases WITHOUT stripping, so a padded symbol
-    yields a key containing spaces. Mirror that exactly rather than tidying it.
+    The key carries the CANONICAL label of the market (lowercased), so every
+    spelling of one market produces ONE key. Bind the production canonicaliser
+    instead of re-implementing it.
     """
-    return f"okx:futures_usdtm:{symbol.lower()}@kline_1m"
+    canonical = CcxtExecutor._to_legacy_symbol(symbol)
+    return f"okx:futures_usdtm:{canonical.lower()}@kline_1m"
 
 
 @pytest.fixture(autouse=True)
@@ -138,6 +154,12 @@ async def test_dashed_and_native_forms_subscribe(symbol):
         f"verbatim against the legacy-keyed set {sorted(LEGACY_VALID_SYMBOLS)}"
     )
     assert _key_for(consumer, symbol) in keys
+    # ONE market, ONE stream: the gate must not have created a second,
+    # differently-labelled stream for the same market.
+    assert len(keys) == 1, (
+        f"{symbol!r} produced {sorted(keys)} -- one market must produce one "
+        f"stream, or one of the labels is starved and never delivers a candle"
+    )
 
 
 @pytest.mark.asyncio

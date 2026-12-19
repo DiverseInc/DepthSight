@@ -1,6 +1,6 @@
 import type React from "react";
 import { useEffect, useRef, useState, useCallback } from "react";
-import { Play, Square, Terminal as TerminalIcon, CheckCircle, AlertTriangle, ArrowRight, Activity, TrendingUp, Image as ImageIcon, X } from "lucide-react";
+import { Play, Square, Terminal as TerminalIcon, ArrowRight, Activity, Image as ImageIcon, X } from "lucide-react";
 import type { StrategyConfig } from "../../types";
 import ReactMarkdown from "react-markdown";
 
@@ -91,8 +91,10 @@ export const AutopilotTerminal: React.FC<AutopilotTerminalProps> = ({
 		}
 	});
 	const [currentStatus, setCurrentStatus] = useState<string>("idle");
-	const [currentIteration, setCurrentIteration] = useState(0);
-	const [finalStrategy, setFinalStrategy] = useState<Partial<StrategyConfig> | null>(() => {
+	const [, setCurrentIteration] = useState(0);
+	// The autopilot stream sends the raw strategy JSON, which carries a top-level
+	// strategy_name that the saved StrategyConfig wrapper does not have.
+	const [finalStrategy, setFinalStrategy] = useState<(Partial<StrategyConfig> & { strategy_name?: string }) | null>(() => {
 		try {
 			const saved = localStorage.getItem("autopilot_final_strategy");
 			return saved ? JSON.parse(saved) : null;
@@ -321,7 +323,7 @@ export const AutopilotTerminal: React.FC<AutopilotTerminalProps> = ({
 			}
 		};
 
-		ws.onerror = (err) => {
+		ws.onerror = () => {
 			addLog("Connection link error.", "error");
 			stopAutopilot(true);
 		};

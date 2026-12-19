@@ -53,6 +53,12 @@ export interface AgentMemory {
 	relevance_score: number;
 	created_at: string;
 	expires_at?: string;
+	// Extended fields the API also returns (api/schemas.py AgentMemoryBase).
+	tags?: string[] | null;
+	symbol?: string | null;
+	strategy_type?: string | null;
+	outcome?: string | null;
+	confidence?: number;
 }
 
 export interface AIChatRequest {
@@ -263,6 +269,22 @@ export interface BacktestTrade {
 	executions?: TradeExecution[];
 }
 
+export interface BacktestDataWindowRecord {
+	data_key: string;
+	source?: string | null;
+	requested_start?: string | null;
+	requested_end?: string | null;
+	actual_start?: string | null;
+	actual_end?: string | null;
+	rows?: number | null;
+	differs_from_rest?: boolean;
+	complete?: boolean;
+	trailing_edge_short_by_seconds?: number;
+	leading_gap_seconds?: number;
+	missing_buckets?: { start: string; end: string }[];
+	reason?: string;
+}
+
 export interface BacktestKpiResults {
 	total_pnl: number;
 	sharpe_ratio: number;
@@ -270,6 +292,7 @@ export interface BacktestKpiResults {
 	max_drawdown: number;
 	trades: number;
 	total_commission?: number;
+	data_window?: BacktestDataWindowRecord[];
 }
 
 export interface BacktestRunListItemData {
@@ -864,10 +887,17 @@ export interface MarketSentimentStat {
 }
 
 export interface SystemMetrics {
-	average_response_time_ms: number;
-	uptime_30_days_percent: number;
-	total_requests_24h: number;
-	error_rate_24h: number;
+	/**
+	 * A null metric was NOT measured: the platform does not collect it.
+	 * It is never zero, and it is never a placeholder value -- render it
+	 * as unknown, not as a reading.
+	 */
+	average_response_time_ms: number | null;
+	uptime_30_days_percent: number | null;
+	total_requests_24h: number | null;
+	error_rate_24h: number | null;
+	/** Per-metric state, keyed by field name: "measured" or "not_collected". */
+	metric_status: Record<string, string>;
 }
 
 export interface AdminAffiliateCommission {

@@ -5,8 +5,8 @@ import hashlib
 import httpx
 import random
 from datetime import datetime, timezone, timedelta
-from typing import List, Dict, Optional, Literal
-from fastapi import APIRouter, Depends, HTTPException, status, Request, Header
+from typing import Annotated, List, Dict, Optional, Literal
+from fastapi import APIRouter, Depends, HTTPException, Path, status, Request, Header
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
@@ -658,7 +658,7 @@ async def post_hub_topic(
 @limiter.limit(get_limit_value("hub_like"))
 async def like_hub_topic(
     request: Request,
-    topic_id: str,
+    topic_id: Annotated[str, Path(min_length=1, max_length=36, description="Hub topic id.")],
     db: AsyncSession = Depends(get_db),
 ):
     """
@@ -686,7 +686,10 @@ async def like_hub_topic(
 @router.get(
     "/topics/{topic_id}/comments", response_model=List[schemas.HubCommentResponse]
 )
-async def get_hub_comments(topic_id: str, db: AsyncSession = Depends(get_db)):
+async def get_hub_comments(
+    topic_id: Annotated[str, Path(min_length=1, max_length=36, description="Hub topic id to list comments for.")],
+    db: AsyncSession = Depends(get_db),
+):
     """
     Retrieves comments for a specific Hub topic.
     """
@@ -711,7 +714,7 @@ async def get_hub_comments(topic_id: str, db: AsyncSession = Depends(get_db)):
 @limiter.limit(get_limit_value("hub_comments"))
 async def post_hub_comment(
     request: Request,
-    topic_id: str,
+    topic_id: Annotated[str, Path(min_length=1, max_length=36, description="Hub topic id to comment on.")],
     comment: schemas.HubCommentCreate,
     current_user: Optional[models.User] = Depends(get_optional_current_user),
     authorization: Optional[str] = Header(None),
@@ -743,7 +746,7 @@ async def post_hub_comment(
 
 @router.delete("/topics/{topic_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_hub_topic(
-    topic_id: str,
+    topic_id: Annotated[str, Path(min_length=1, max_length=36, description="Hub topic id to delete.")],
     delete_token: Optional[str] = None,
     authorization: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db),
@@ -801,7 +804,7 @@ async def delete_hub_topic(
 
 @router.post("/topics/{topic_id}/verify", response_model=schemas.HubTopicResponse)
 async def verify_topic(
-    topic_id: str,
+    topic_id: Annotated[str, Path(min_length=1, max_length=36, description="Hub topic id to verify.")],
     authorization: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db),
 ):
@@ -839,7 +842,7 @@ async def verify_topic(
 
 @router.post("/topics/{topic_id}/unverify", response_model=schemas.HubTopicResponse)
 async def unverify_topic(
-    topic_id: str,
+    topic_id: Annotated[str, Path(min_length=1, max_length=36, description="Hub topic id to unverify.")],
     authorization: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db),
 ):
