@@ -8,18 +8,17 @@ name: Frontend toolchain
 # suite, dead vite build) could land on main silently. This workflow is
 # the gate that makes those five failures visible.
 #
-# WHY frontend/.npmrc EXISTS
-# `npm ci` fails with ERESOLVE on npm 10 (node:22-alpine, which is what
+# WHY plain `npm ci` WORKS NOW
+# `npm ci` used to fail with ERESOLVE on npm 10 (node:22-alpine, which is what
 # frontend/Dockerfile.prod and tools/build_frontend_linux.sh use):
 #   peerOptional typescript@"^5" from react-i18next@15.7.0
 #   vs the root's typescript@6.0.2
-# The repo already installs this way everywhere else -- Dockerfile.prod
-# line 7 is `npm install --legacy-peer-deps` and tools/build_frontend_linux.sh
-# line 63 is `npm install --legacy-peer-deps --no-audit --no-fund`. Putting
-# `legacy-peer-deps=true` in frontend/.npmrc makes the repo's own documented
-# install method the DEFAULT, so `npm ci` here and the Docker production
-# build install the exact same dependency tree and cannot drift apart again.
-# It also makes the check reproducible on npm 10 AND npm 11.
+# PR #75 resolved that with an npm `override` in frontend/package.json, so
+# npm's strict peer check passes with NO permissive install mode: no .npmrc,
+# no --legacy-peer-deps, no --force. The lockfile was regenerated to match
+# (852 entries, 82 added, 0 removed, no version changed).
+# This workflow therefore gates the SAME install method the production Docker
+# build uses, and the two cannot drift apart again.
 
 on:
   pull_request:
