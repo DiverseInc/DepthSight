@@ -1,10 +1,21 @@
 # api/plans.py
+import copy
 import logging
 from pathlib import Path
 
 import yaml
 
 logger = logging.getLogger(__name__)
+
+# What a plan key that is NOT in the catalogue resolves to.
+#
+# Fail CLOSED: no permissions and no quotas. This dict deliberately has exactly
+# the same keys it has always had, so every existing caller keeps working --
+# `api/routes/payments.py` still answers 400 for an unknown plan because
+# `active` is absent. What used to make this fail OPEN was downstream:
+# `QuotaManager` read an undefined quota key as "unlimited". That is fixed in
+# `api/quota_manager.py`; do not re-introduce an implicit unlimited here.
+_UNKNOWN_PLAN: dict = {"permissions": [], "quotas": {}}
 
 
 class PlansConfig:
@@ -70,7 +81,19 @@ class PlansConfig:
 
     def get_plan(self, plan_name: str) -> dict:
         self._reload_if_changed()
-        return self._plans.get(plan_name, {"permissions": [], "quotas": {}})
+        plan = self._plans.get(plan_name)
+        if plan is None:
+            # An unknown plan key is a data problem, not a grant. Log it so the
+            # operator can see it, and hand back the fail-closed fallback.
+            logger.warning(
+                "Unknown plan key '%s' requested from %s. Resolving to no "
+                "permissions and no quotas.",
+                plan_name,
+                self._config_path,
+            )
+            # A deep copy, so a caller cannot mutate the shared fallback.
+            return copy.deepcopy(_UNKNOWN_PLAN)
+        return plan
 
     def get_all_plans(self) -> dict:
         self._reload_if_changed()

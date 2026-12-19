@@ -1,4 +1,5 @@
 # api/quota_manager.py
+import logging
 import redis.asyncio as redis
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -6,6 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import models, crud
 from .plans import plans_config
+
+logger = logging.getLogger(__name__)
 
 
 class QuotaManager:
@@ -18,6 +21,10 @@ class QuotaManager:
         self.redis = redis_client
         self.db = db
         self.plan = plans_config.get_plan(user.plan)
+        # An unknown plan key resolves to a plan with no quotas (api/plans.py).
+        # Reading it as a missing dict would raise; reading it as "no quota
+        # defined" is what the checks below now treat as DENIED.
+        self.plan_quotas = (self.plan or {}).get("quotas") or {}
 
     async def check_and_consume(self, feature: str) -> bool:
         """
@@ -35,7 +42,8 @@ class QuotaManager:
             # Standard quota found but exceeded. Do NOT use bonuses.
             return False
         elif quota_was_checked is None:
-            # Standard quota not found. Now we can check bonuses.
+            # No standard quota is defined for this feature. Bonuses may still
+            # cover it -- a bonus is something the user was explicitly given.
             bonus_quota_ok = await crud.get_and_consume_bonus(
                 self.db, self.user.id, feature
             )
@@ -43,8 +51,18 @@ class QuotaManager:
                 await self.db.commit()  # Save the changes to the bonus count
                 return True
 
-            # If there is no standard quota and no bonus either, then the feature is unlimited
-            return True
+            # Fail CLOSED. This used to `return True`, which read "no quota key
+            # defined" as UNLIMITED -- so an unknown plan key (empty quotas)
+            # granted unlimited usage of everything, and so did any feature a
+            # plan simply never mentioned. An undefined quota is not a grant:
+            # deny, and say so in the log.
+            logger.warning(
+                "No quota is defined for feature '%s' on plan '%s' and no bonus "
+                "is available. Denying usage.",
+                feature,
+                getattr(self.user, "plan", None),
+            )
+            return False
 
         # This return will trigger only if _check_standard_quotas returned False (limit exceeded)
         return False
@@ -61,7 +79,7 @@ class QuotaManager:
 
         for period in ["day", "week", "month"]:
             quota_key = f"{feature}_per_{period}"
-            limit = self.plan["quotas"].get(quota_key)
+            limit = self.plan_quotas.get(quota_key)
 
             if limit is None:
                 continue  # No such quota defined, keep searching
@@ -94,7 +112,7 @@ class QuotaManager:
         # then we need to increment the counter for the shortest period
         for period in ["day", "week", "month"]:
             quota_key = f"{feature}_per_{period}"
-            limit = self.plan["quotas"].get(quota_key)
+            limit = self.plan_quotas.get(quota_key)
             if limit is not None and limit != -1:  # Find the very first relevant quota
                 redis_key, expire_seconds = self._get_redis_key_and_ttl(
                     quota_key, period
