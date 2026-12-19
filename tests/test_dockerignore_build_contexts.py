@@ -306,11 +306,8 @@ def _uncovered_for(pattern: str, docker_patterns, context: str):
 def allowed_exclusions(context: str, tracked) -> set:
     """The tracked files a context's own .dockerignore may exclude.
 
-    The builder's own inputs, at the context root: the .gitignore, the
-    Dockerfiles and the .npmrc. They are read by the builder and are not
-    runtime content. The .npmrc is npm's own settings file - it can carry
-    registry credentials - so it is read by the installer and never baked
-    into an image; the build installs with the setting passed explicitly.
+    The builder's own inputs, at the context root: the .gitignore and the
+    Dockerfiles. They are read by the builder and are not runtime content.
     """
     allowed = set()
     for path in tracked:
@@ -319,7 +316,7 @@ def allowed_exclusions(context: str, tracked) -> set:
         rel = path[len(context) + 1:]
         if "/" in rel:
             continue
-        if rel == ".gitignore" or rel.startswith("Dockerfile") or rel == ".npmrc":
+        if rel == ".gitignore" or rel.startswith("Dockerfile"):
             allowed.add(path)
     return allowed
 

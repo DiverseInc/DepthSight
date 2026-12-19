@@ -470,11 +470,6 @@ ALLOWLIST = (
     ("file", "frontend/.env.production",
      "the frontend's own build (./frontend) needs it, and it must NEVER be "
      "baked into a ROOT-context image layer"),
-    ("file", "frontend/.npmrc",
-     "the npm install settings for the frontend workspace (legacy-peer-deps=true, "
-     "so `npm ci` resolves the same way the production build does). The root "
-     "services never run npm, and an .npmrc can carry registry credentials, so "
-     "it must never enter an image"),
     ("file", "pwa/.gitignore",
      "the pwa image builds from ./pwa (its own context), so the root context "
      "does not need it"),
@@ -495,7 +490,7 @@ ALLOWLIST = (
 # changed circumstances -- here, against the CORRECTED (docker) matcher,
 # which changed the excluded set of every rule and still left the allowlist
 # exactly right.
-ALLOWLIST_LAST_REVIEWED = "2026-12-19"
+ALLOWLIST_LAST_REVIEWED = "2026-11-10"
 
 
 def allowlist_expected(tracked):
