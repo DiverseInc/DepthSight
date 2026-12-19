@@ -2908,11 +2908,13 @@ class SystemMetrics(BaseModel):
         ),
     )
     metric_status: Dict[str, str] = Field(
-        default_factory=dict,
         description=(
             "State of each metric, keyed by field name: 'measured' when the "
             "value is a real measurement, 'not_collected' when the platform "
-            "does not collect that metric."
+            "does not collect that metric. Required, not defaulted: a "
+            "response that omits it cannot say which metrics were never "
+            "collected, and an empty map would leave a null metric "
+            "ambiguous."
         ),
     )
 
