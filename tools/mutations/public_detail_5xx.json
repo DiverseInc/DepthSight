@@ -1,0 +1,138 @@
+{
+  "_comment": [
+    "Mutants that put the DELIBERATE-5XX DETAIL MASK back on, that turn the",
+    "opt-in into a leak, or that let the opt-in reach a 4xx body.",
+    "",
+    "THE DEFECT THIS PINS",
+    "--------------------",
+    "api/depthsight_api.py -> http_exception_handler_custom masks EVERY 5xx",
+    "body. That mask is correct for an UNEXPECTED error and must stay: a route",
+    "doing `raise HTTPException(500, detail=str(e))` would otherwise ship a",
+    "stack trace, a SQL statement and the caller's prompt.",
+    "",
+    "The mask also hid a DELIBERATE condition. Measured on production on",
+    "2026-12-19: GET /api/v1/notifications/vapid_public_key answered 503 with",
+    "the generic body while the route's own detail, \"Notification service is",
+    "not configured.\", was discarded. The reader learned nothing and the one",
+    "fact that would have explained the outage was thrown away.",
+    "",
+    "The same mask hides main's OWN deliberate refusals: the DYNAMIC symbol",
+    "selection refusal and the regime-change-stop refusal. After merging PR #54",
+    "onto main, 7 of PR #54's own new tests fail because they assert the",
+    "message and not just the status.",
+    "",
+    "THE FIX",
+    "-------",
+    "api/errors.py adds PublicDetailHTTPException. A route that raises it",
+    "publishes its own registered reason. Masking stays the DEFAULT.",
+    "",
+    "THE SECURITY BOUNDARY IS THE REGISTRY, NOT THE SOURCE SCAN",
+    "---------------------------------------------------------",
+    "PUBLISHABLE_5XX_DETAILS is a fixed tuple of registered reasons, and the",
+    "CONSTRUCTOR refuses any detail that is not in it, and refuses a non-5xx",
+    "status. That matters because a source scan cannot be the boundary:",
+    "`P = PublicDetailHTTPException; P(503, str(e))` is invisible to a scan of",
+    "the call sites and would let a leak through. The registry refuses it",
+    "however the exception is built.",
+    "",
+    "THE MUTANTS",
+    "-----------",
+    "  A  the opt-in guard is dropped, so EVERY 5xx publishes exc.detail",
+    "     (the leak the mask exists to prevent);",
+    "  B  the published-detail branch is removed, so the deliberate 503 is",
+    "     masked again and the original defect returns;",
+    "  C  the branch publishes the generic message instead of the real detail,",
+    "     so the condition is still invisible;",
+    "  D  the notifications route stops opting in, so the measured production",
+    "     path is masked again;",
+    "  E  the branch labels the body \"Internal Server Error\" while the detail",
+    "     says it is a configuration gap (the body contradicts itself);",
+    "  F  the strategy bot-command route stops opting in, so the refused",
+    "     command is masked again;",
+    "  G  the constructor's REGISTRY CHECK is removed, so any detail - including",
+    "     str(e) and anything smuggled in through an alias - can be published;",
+    "  H  the constructor's 5XX-ONLY CHECK is removed, so the opt-in can change",
+    "     the body of a 4xx response;",
+    "  I  the DYNAMIC-selection refusal stops opting in, so main's own loud",
+    "     refusal is masked again;",
+    "  J  the regime-change-stop refusal stops opting in, so main's own loud",
+    "     refusal is masked again.",
+    "  K  the START-command site publishes the STOP-command reason, so a",
+    "     refused start is reported as a refused stop;",
+    "",
+    "BASELINE FIRST: tests/test_public_detail_5xx.py must be GREEN before a",
+    "mutant means anything. Run with:",
+    "  python tools/mutation_harness.py tools/mutations/public_detail_5xx.json",
+    "NEVER run concurrently with a test run or tools/review_fanout.py."
+  ],
+  "pytest_target": "tests/test_public_detail_5xx.py",
+  "timeout_s": 900,
+  "mutations": [
+    {
+      "label": "A: the opt-in guard is dropped, so every 5xx publishes exc.detail again (the leak)",
+      "file": "api/depthsight_api.py",
+      "needle": "    if isinstance(exc, PublicDetailHTTPException):",
+      "replace": "    if True:  # MUTANT: the opt-in guard is gone, every 5xx now publishes its detail"
+    },
+    {
+      "label": "B: the published-detail branch is removed, so the deliberate 503 is masked again",
+      "file": "api/depthsight_api.py",
+      "needle": "    if isinstance(exc, PublicDetailHTTPException):\n        logger.warning(\n            \"HTTP %s on %s %s: %s\",\n            exc.status_code,\n            request.method,\n            request.url.path,\n            exc.detail,\n        )\n        return JSONResponse(\n            status_code=exc.status_code,\n            content={\n                \"error\": http_reason_phrase(exc.status_code),\n                \"detail\": exc.detail,\n            },\n        )\n",
+      "replace": "    # MUTANT: the published-detail branch is removed\n"
+    },
+    {
+      "label": "C: the branch publishes the generic message instead of the real detail",
+      "file": "api/depthsight_api.py",
+      "needle": "                \"detail\": exc.detail,",
+      "replace": "                \"detail\": \"An unexpected error occurred. Quote the reference id when you contact support.\","
+    },
+    {
+      "label": "D: the notifications route stops opting in, so the measured production path is masked again",
+      "file": "api/routes/notifications.py",
+      "needle": "        raise PublicDetailHTTPException(\n            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,\n            detail=REASON_NOTIFICATIONS_NOT_CONFIGURED,\n        )",
+      "replace": "        raise HTTPException(\n            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,\n            detail=REASON_NOTIFICATIONS_NOT_CONFIGURED,\n        )"
+    },
+    {
+      "label": "E: the branch labels the body Internal Server Error while the detail says it is a configuration gap",
+      "file": "api/depthsight_api.py",
+      "needle": "                \"error\": http_reason_phrase(exc.status_code),",
+      "replace": "                \"error\": \"Internal Server Error\","
+    },
+    {
+      "label": "F: the strategy bot-command route stops opting in, so the refused command is masked again",
+      "file": "api/routes/strategies.py",
+      "needle": "        raise PublicDetailHTTPException(\n            status_code=503, detail=REASON_START_COMMAND_FAILED\n        )",
+      "replace": "        raise HTTPException(\n            status_code=503, detail=REASON_START_COMMAND_FAILED\n        )"
+    },
+    {
+      "label": "G: the constructor's registry check is removed, so any detail can be published (str(e), an alias, anything)",
+      "file": "api/errors.py",
+      "needle": "        if not isinstance(detail, str) or detail not in PUBLISHABLE_5XX_DETAILS:\n            raise ValueError(\n                \"the detail is not a registered publishable reason; add it to \"\n                \"api/errors.py PUBLISHABLE_5XX_DETAILS if it is safe to publish.\"\n            )",
+      "replace": "        # MUTANT: the registry check is removed"
+    },
+    {
+      "label": "H: the constructor's 5xx-only check is removed, so the opt-in can change a 4xx body",
+      "file": "api/errors.py",
+      "needle": "        if not isinstance(status_code, int) or not (500 <= status_code < 600):\n            raise ValueError(\n                \"PublicDetailHTTPException is for 5xx only (500-599); \"\n                f\"{status_code!r} must raise HTTPException so the body shape \"\n                \"stays byte-for-byte unchanged.\"\n            )",
+      "replace": "        # MUTANT: the 5xx-only check is removed"
+    },
+    {
+      "label": "I: the DYNAMIC-selection refusal stops opting in, so main's own loud refusal is masked again",
+      "file": "api/routes/strategies.py",
+      "needle": "        raise PublicDetailHTTPException(\n            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,\n            detail=REASON_DYNAMIC_SELECTION_UNAVAILABLE,\n        )",
+      "replace": "        raise HTTPException(\n            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,\n            detail=REASON_DYNAMIC_SELECTION_UNAVAILABLE,\n        )"
+    },
+    {
+      "label": "J: the regime-change-stop refusal stops opting in, so main's own loud refusal is masked again",
+      "file": "api/routes/strategies.py",
+      "needle": "        raise PublicDetailHTTPException(\n            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,\n            detail=REASON_REGIME_STOP_UNAVAILABLE,\n        )",
+      "replace": "        raise HTTPException(\n            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,\n            detail=REASON_REGIME_STOP_UNAVAILABLE,\n        )"
+    },
+    {
+      "label": "K: the START-command site publishes the STOP-command reason, so a refused start is reported as a refused stop",
+      "file": "api/routes/strategies.py",
+      "needle": "        raise PublicDetailHTTPException(\n            status_code=503, detail=REASON_START_COMMAND_FAILED\n        )",
+      "replace": "        raise PublicDetailHTTPException(\n            status_code=503, detail=REASON_STOP_COMMAND_FAILED\n        )"
+    }
+  ]
+}
