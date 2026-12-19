@@ -53,6 +53,12 @@ export interface AgentMemory {
 	relevance_score: number;
 	created_at: string;
 	expires_at?: string;
+	// Extended fields the API also returns (api/schemas.py AgentMemoryBase).
+	tags?: string[] | null;
+	symbol?: string | null;
+	strategy_type?: string | null;
+	outcome?: string | null;
+	confidence?: number;
 }
 
 export interface AIChatRequest {

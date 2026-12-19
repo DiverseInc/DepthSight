@@ -433,7 +433,7 @@ const AiCopilotChatWindow: React.FC<AiCopilotChatWindowProps> = ({
 	};
 
 	const handleLoadStrategy = (
-		strategyJson: any,
+		strategyJson: Record<string, unknown> | null | undefined,
 	) => {
 		if (!strategyJson) return;
 		const finalConfig = strategyJson.config_data || strategyJson;

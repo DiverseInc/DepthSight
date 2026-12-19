@@ -6,9 +6,7 @@ import {
 	CheckCircle2,
 	Circle,
 	Clock,
-	Copy,
 	ListChecks,
-	Mail,
 	Play,
 	Rocket,
 	Server,
@@ -256,9 +254,14 @@ const AdminDashboardPage: React.FC = () => {
 		affiliatesData?.users.filter((u) => (u.stats?.referralCount ?? 0) > 0)
 			.length ?? 0;
 
+	// Sampled once per render: every relative timestamp on this screen is
+	// measured against the same "now".
+	// eslint-disable-next-line react-hooks/purity -- a relative timestamp has to be measured against the clock at render time; a frozen clock would show stale "5m ago" values.
+	const nowMs = Date.now();
+
 	const formatRelativeTime = (iso: string) => {
 		try {
-			const diffMs = Date.now() - new Date(iso).getTime();
+			const diffMs = nowMs - new Date(iso).getTime();
 			const diffMin = Math.floor(diffMs / 60000);
 			if (diffMin < 1) return "just now";
 			if (diffMin < 60) return `${diffMin}m ago`;

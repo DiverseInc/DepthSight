@@ -100,15 +100,35 @@ const useRegisterMutation = (
 	});
 };
 
+// The referral code comes from the URL first, then from the code the visitor
+// used before. Both are read outside the component so the same rules apply
+// to the first render and to every later navigation.
+const readRefCode = (loc: { search: string }): string | undefined => {
+	const params = new URLSearchParams(loc.search);
+	const refFromUrl = params.get("ref");
+	if (refFromUrl) return refFromUrl;
+	const savedRef = localStorage.getItem("referralCode");
+	if (savedRef) return savedRef;
+	return undefined;
+};
+
+const readRequestedPlan = (loc: { search: string }): string | undefined => {
+	const params = new URLSearchParams(loc.search);
+	const planFromUrl = params.get("plan");
+	return planFromUrl ? planFromUrl.trim().toLowerCase() : undefined;
+};
+
 export default function RegisterPage() {
 	const { t } = useTranslation(["register", "common"]);
 	const location = useLocation();
-	const [refCode, setRefCode] = useState<string | undefined>(undefined);
+	const [refCode, setRefCode] = useState<string | undefined>(() =>
+		readRefCode(location),
+	);
 	// The plan the visitor picked on the pricing page (`?plan=standard`).
 	// It is forwarded to the server as a REQUEST; the server decides what the
 	// new account is actually entitled to start on.
-	const [requestedPlan, setRequestedPlan] = useState<string | undefined>(
-		undefined,
+	const [requestedPlan, setRequestedPlan] = useState<string | undefined>(() =>
+		readRequestedPlan(location),
 	);
 	const [agreedToTerms, setAgreedToTerms] = useState(false);
 	const [registrationSuccess, setRegistrationSuccess] = useState(false);
@@ -118,22 +138,17 @@ export default function RegisterPage() {
 	const [showRefInput, setShowRefInput] = useState(false);
 	const { toast } = useToast();
 
-	useEffect(() => {
-		const params = new URLSearchParams(location.search);
-		const refFromUrl = params.get("ref");
-		const savedRef = localStorage.getItem("referralCode");
-		const planFromUrl = params.get("plan");
-
-		if (refFromUrl) {
-			setRefCode(refFromUrl);
-		} else if (savedRef) {
-			setRefCode(savedRef);
-		}
-
-		if (planFromUrl) {
-			setRequestedPlan(planFromUrl.trim().toLowerCase());
-		}
-	}, [location]);
+	// A navigation to this page can carry a different referral code or plan.
+	// React's documented "adjust state when an input changes" pattern: the
+	// values follow the location, exactly as the previous effect did.
+	const [syncedLocation, setSyncedLocation] = useState(location);
+	if (location !== syncedLocation) {
+		setSyncedLocation(location);
+		const nextRefCode = readRefCode(location);
+		if (nextRefCode) setRefCode(nextRefCode);
+		const nextRequestedPlan = readRequestedPlan(location);
+		if (nextRequestedPlan) setRequestedPlan(nextRequestedPlan);
+	}
 
 	const form = useForm<RegisterFormValues>({
 		resolver: zodResolver(registerSchema(t)),

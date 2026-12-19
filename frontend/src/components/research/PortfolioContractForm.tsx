@@ -22,12 +22,19 @@ import { Textarea } from "@/components/ui/textarea";
 import { useStrategyConfigsList } from "@/lib/api";
 import type { StrategyConfigSummary } from "@/types/api";
 import { FormMessage } from "../ui/form";
-import type { PortfolioBacktestFormValues } from "./LaunchTaskForm";
+import type {
+	PortfolioBacktestFormInput,
+	PortfolioBacktestFormValues,
+} from "./LaunchTaskForm";
 
 interface PortfolioContractFormProps {
 	nestIndex: number;
 	remove: (index: number) => void;
-	formMethods: UseFormReturn<PortfolioBacktestFormValues>;
+	formMethods: UseFormReturn<
+		PortfolioBacktestFormInput,
+		unknown,
+		PortfolioBacktestFormValues
+	>;
 }
 
 export const PortfolioContractForm: React.FC<PortfolioContractFormProps> = ({
