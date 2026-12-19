@@ -91,12 +91,55 @@ if [ -f "deploy.sh" ] && [ -d "api" ]; then
     PROJECT_DIR=$(pwd)
 else
     PROJECT_DIR="/opt/depthsight"
+    # Deploy THIS fork, never upstream. This script is inherited from upstream,
+    # so its clone URL pointed at upstream: a fresh deploy onto a box with no
+    # project files yet would silently install upstream's code and branding,
+    # and then generate our .env on top of it.
+    DEPLOY_REPO_URL="https://github.com/DiverseInc/DepthSight.git"
+    DEPLOY_REPO_SLUG="DiverseInc/DepthSight"
+
+    # Normalise a git URL to "owner/repo" so the checks below compare
+    # repositories and not URL spelling (https/ssh/git@, with or without .git).
+    repo_slug() {
+        local slug="$1"
+        slug="${slug%.git}"
+        slug="${slug#ssh://git@github.com/}"
+        slug="${slug#git@github.com:}"
+        slug="${slug#https://github.com/}"
+        slug="${slug#http://github.com/}"
+        slug="${slug%/}"
+        printf '%s' "$slug"
+    }
+
+    if [ "$(repo_slug "$DEPLOY_REPO_URL")" != "$DEPLOY_REPO_SLUG" ]; then
+        echo -e "${RED}[!] FATAL: the configured deploy URL is not ${DEPLOY_REPO_SLUG}.${NC}"
+        echo -e "${RED}[!] Refusing to deploy the wrong product.${NC}"
+        exit 1
+    fi
+
     if [ ! -d "$PROJECT_DIR/.git" ]; then
-        echo -e "${BLUE}[*] Cloning DepthSight repository...${NC}"
+        echo -e "${BLUE}[*] Cloning DepthSight repository from ${DEPLOY_REPO_URL}...${NC}"
         apt-get update && apt-get install -y git
-        git clone https://github.com/DepthSight-Pro/DepthSight.git "$PROJECT_DIR"
+        if ! git clone "$DEPLOY_REPO_URL" "$PROJECT_DIR"; then
+            echo -e "${RED}[!] FATAL: git clone of ${DEPLOY_REPO_URL} failed.${NC}"
+            echo -e "${RED}[!] Refusing to continue: DepthSight was not installed.${NC}"
+            exit 1
+        fi
     fi
     cd "$PROJECT_DIR"
+
+    # The checkout must really be this fork before .env is generated on top of
+    # it: a box that already holds another repository in /opt/depthsight would
+    # otherwise be deployed silently.
+    ACTUAL_REPO_URL=$(git config --get remote.origin.url 2>/dev/null || echo "")
+    ACTUAL_REPO_SLUG=$(repo_slug "$ACTUAL_REPO_URL")
+    if [ "$ACTUAL_REPO_SLUG" != "$DEPLOY_REPO_SLUG" ]; then
+        echo -e "${RED}[!] FATAL: ${PROJECT_DIR} is not a checkout of ${DEPLOY_REPO_SLUG}.${NC}"
+        echo -e "${RED}[!] Found origin: ${ACTUAL_REPO_URL:-<none>}${NC}"
+        echo -e "${RED}[!] Refusing to deploy the wrong product.${NC}"
+        exit 1
+    fi
+    echo -e "${GREEN}[+] Deploying DepthSight from ${ACTUAL_REPO_URL}${NC}"
 fi
 
 # 4. Environment Configuration
@@ -217,6 +260,60 @@ echo "ADMIN_EMAIL=$EMAIL" >> .env
 echo "EMAIL_CONFIRMATION_ENABLED=false" >> .env
 echo "IS_CENTRAL_HUB=false" >> .env
 
+# 5b. The commit the running api publishes
+#
+# The api publishes the commit it was BUILT from as the `commit` field of
+# GET /api/v1/status, and the AGPL-3.0 section 13 offer at /source points a
+# reader at the archive of that commit. The commit is computed in EXACTLY ONE
+# place -- ops/scripts/record_deployed_commit.sh -- and every deploy path
+# that STARTS the api has to hand that value to the container.
+#
+# The two lines below are the product's shape:
+#
+#     PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh --print)
+#     export PUBLISH_COMMIT
+#
+# The export is a SEPARATE line on purpose: `export X=$(cmd)` returns 0
+# whatever `cmd` returned, so it would MASK a refused stamp and the install
+# would carry on with an EMPTY commit.
+#
+# The stamp is taken AFTER .env exists (the stamp script refuses without it:
+# .env holds the live secrets and it is the operator's file) and BEFORE the
+# compose up below (the api has to be STARTED with the stamp already in its
+# environment).
+#
+# WHY A REFUSED STAMP DOES NOT STOP THE INSTALL: the installer is the
+# product and the commit is metadata. This script does NOT verify the origin
+# in the "Detected local project files" branch (deploy.sh:89-91) -- it
+# installs whatever checkout it finds -- and the stamp script refuses for
+# reasons that have nothing to do with the origin: a directory that is not a
+# git checkout at all, a checkout with local changes, a commit that is not
+# published on main, and a remote it cannot reach. Stopping the install
+# there would leave a fresh box with NO product at all, so the stamp step
+# does not abort the install: errexit is off for the ONE line that asks for
+# the stamp, a refused stamp leaves PUBLISH_COMMIT EMPTY, and the refusal is
+# reported loudly below. The api then publishes NO commit -- no commit
+# rather than a wrong commit.
+#
+# AND THE INSTALL'S OWN STATUS IS NOT A SUCCESS: OWNER'S DECISION,
+# 2026-12-04 ("Yes, red badge") -- a deploy that finishes without
+# publishing the commit must not report success. So an install that did not
+# publish the commit ends with a non-zero status and no SUCCESS banner (see
+# the end of this script), the same way the CI/CD pipeline's post-deploy
+# hook now reports FAILED. The site is up either way: the containers are
+# started before that status is decided.
+set +e
+PUBLISH_COMMIT=$(bash ops/scripts/record_deployed_commit.sh --print)
+export PUBLISH_COMMIT
+set -e
+if [ -z "$PUBLISH_COMMIT" ]; then
+    echo -e "${RED}[!] The commit stamp was REFUSED -- the reason is printed above.${NC}"
+    echo -e "${RED}[!] The install continues, but the api will publish NO commit:${NC}"
+    echo -e "${RED}[!] the source offer at /source will name no commit for this build.${NC}"
+else
+    echo -e "${GREEN}[+] This deployment publishes commit ${PUBLISH_COMMIT}${NC}"
+fi
+
 # 6. Start Engine
 COMPOSE_CMD="docker compose"
 if [ "$START_BITCART" == "y" ] || [ "$START_BITCART" == "Y" ]; then
@@ -244,6 +341,23 @@ if ! grep -q "update_trigger" /etc/crontab; then
     echo -e "${GREEN}[+] Cron job successfully configured in /etc/crontab${NC}"
 else
     echo -e "${GREEN}[+] Cron job already configured in /etc/crontab${NC}"
+fi
+
+# 8. The install's own status
+#
+# OWNER'S DECISION, 2026-12-04 ("Yes, red badge"): a deploy that finishes
+# without publishing the commit must not report success. The site IS up at
+# this point -- the containers are running -- so this status is a true
+# report of a step that did not do its job and not a false alarm about the
+# site: the running build names no commit, so the source offer at /source
+# cannot name the build's commit.
+if [ -z "$PUBLISH_COMMIT" ]; then
+    echo -e "${RED}------------------------------------------------"
+    echo "[!] DepthSight is installed and running at $PROTOCOL://$DOMAIN,"
+    echo "[!] but this deployment does NOT publish a commit, so the deploy"
+    echo "[!] is reported FAILED. The reason is in the log above."
+    echo "------------------------------------------------${NC}"
+    exit 1
 fi
 
 echo -e "${GREEN}------------------------------------------------"

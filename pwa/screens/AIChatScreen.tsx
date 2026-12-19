@@ -8,7 +8,7 @@ import remarkGfm from "remark-gfm";
 import { Logo } from "../components/ui/logo";
 import { ICONS } from "../constants";
 import { useAIChat } from "../contexts/AIChatContext";
-import { api } from "../services/api";
+import { api, withErrorReference } from "../services/api";
 import { useStrategyEditorStore } from "../stores/strategyEditorStore";
 import type { Message, StrategyConfig } from "../types";
 import { Paperclip, X } from "lucide-react";
@@ -176,11 +176,11 @@ const AIChatScreen: React.FC<AIChatScreenProps> = ({ onStrategyGenerated }) => {
 				strategy_json: response.strategy_json,
 			};
 			setMessages((prev) => [...prev, aiResponseMessage]);
-		} catch {
+		} catch (error) {
 			const errorMessage: Message = {
 				id: `err-${Date.now()}`,
 				role: "ai",
-				content: t("aiChat.errorMessage"),
+				content: withErrorReference(error, t("aiChat.errorMessage")),
 			};
 			setMessages((prev) => [...prev, errorMessage]);
 		} finally {
@@ -224,11 +224,11 @@ const AIChatScreen: React.FC<AIChatScreenProps> = ({ onStrategyGenerated }) => {
 				strategy_json: response.strategy_json,
 			};
 			setMessages((prev) => [...prev, aiResponseMessage]);
-		} catch {
+		} catch (error) {
 			const errorMessage: Message = {
 				id: `err-${Date.now()}`,
 				role: "ai",
-				content: t("aiChat.errorMessage"),
+				content: withErrorReference(error, t("aiChat.errorMessage")),
 			};
 			setMessages((prev) => [...prev, errorMessage]);
 		} finally {

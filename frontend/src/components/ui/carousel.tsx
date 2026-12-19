@@ -65,6 +65,18 @@ const Carousel = React.forwardRef<
 		const [canScrollPrev, setCanScrollPrev] = React.useState(false);
 		const [canScrollNext, setCanScrollNext] = React.useState(false);
 
+		// The scroll buttons follow the carousel instance: when it appears, its
+		// scroll state is read into the component. React's documented "adjust
+		// state when an input changes" pattern.
+		const [syncedApi, setSyncedApi] = React.useState<CarouselApi | null>(
+			null,
+		);
+		if (api && api !== syncedApi) {
+			setSyncedApi(api);
+			setCanScrollPrev(api.canScrollPrev());
+			setCanScrollNext(api.canScrollNext());
+		}
+
 		const onSelect = React.useCallback((api: CarouselApi) => {
 			if (!api) {
 				return;
@@ -108,7 +120,6 @@ const Carousel = React.forwardRef<
 				return;
 			}
 
-			onSelect(api);
 			api.on("reInit", onSelect);
 			api.on("select", onSelect);
 

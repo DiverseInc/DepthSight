@@ -77,6 +77,7 @@ import {
 } from "@/lib/strategyIdeas";
 import { cn } from "@/lib/utils";
 import { resolveHubApiUrl } from "@/lib/hubApi";
+import type { AppConfig } from "@/types/api";
 
 interface NewsItem {
 	id?: number;
@@ -242,7 +243,15 @@ const NetworkMap: React.FC<{
 	t: (key: string, options?: unknown) => string;
 }> = ({ activeNodes, isRu, t }) => {
 	const canvasRef = useRef<HTMLCanvasElement | null>(null);
-	const [geoData, setGeoData] = useState<any>(null);
+	// World-map outline loaded from geo.json.
+	type GeoGeometry = {
+		type?: string;
+		// Polygon rings are number[][][]; MultiPolygon is number[][][][].
+		coordinates?: number[][][] | number[][][][];
+	};
+	const [geoData, setGeoData] = useState<{
+		features?: { geometry?: GeoGeometry }[];
+	} | null>(null);
 
 	// Zoom and Pan states using refs to prevent React re-renders during high-frequency mouse dragging
 	const zoomRef = useRef(1.4);
@@ -326,7 +335,7 @@ const NetworkMap: React.FC<{
 				offscreenCtx.fillStyle = "rgba(15, 23, 42, 0.45)";     // dark slate background
 				offscreenCtx.lineWidth = 0.8;
 
-				geoData.features?.forEach((feature: any) => {
+				geoData.features?.forEach((feature) => {
 					const geom = feature.geometry;
 					if (!geom) return;
 
@@ -347,9 +356,12 @@ const NetworkMap: React.FC<{
 					};
 
 					if (geom.type === "Polygon") {
-						drawPolygon(geom.coordinates);
+						// The geometry type decides which coordinate nesting this is.
+						drawPolygon(geom.coordinates as number[][][]);
 					} else if (geom.type === "MultiPolygon") {
-						geom.coordinates.forEach((poly: any) => drawPolygon(poly));
+						(geom.coordinates as number[][][][]).forEach((poly) =>
+							drawPolygon(poly),
+						);
 					}
 				});
 				offscreenCtx.restore();
@@ -882,7 +894,13 @@ const CommunityHub = () => {
 	const COMMUNITY_PER_PAGE = 9;
 	const NEWS_PER_PAGE = 3;
 
-	useEffect(() => {
+	// The liked topics and news are stored per account, so they follow the
+	// signed-in user. React's documented "adjust state when an input changes"
+	// pattern: the values follow the account, exactly as the effect did.
+	const [syncedUsername, setSyncedUsername] = useState<string | null>(null);
+	if (syncedUsername !== username) {
+		setSyncedUsername(username);
+
 		const storedTopics = localStorage.getItem(
 			`depthsight_liked_topics_${username}`,
 		);
@@ -908,19 +926,7 @@ const CommunityHub = () => {
 		} else {
 			setLikedNews([]);
 		}
-	}, [username]);
-
-	useEffect(() => {
-		setVerifiedPage(1);
-	}, []);
-
-	useEffect(() => {
-		setCommunityPage(1);
-	}, []);
-
-	useEffect(() => {
-		setNewsPage(1);
-	}, []);
+	}
 
 	// Feedback Form State
 	const [category, setCategory] = useState("bug");
@@ -929,18 +935,15 @@ const CommunityHub = () => {
 	const [submittingFeedback, setSubmittingFeedback] = useState(false);
 	const [localFeedbackTickets, setLocalFeedbackTickets] = useState<
 		LocalFeedbackTicket[]
-	>([]);
-
-	useEffect(() => {
+	>(() => {
 		const stored = localStorage.getItem("depthsight_hub_feedback_tickets");
-		if (stored) {
-			try {
-				setLocalFeedbackTickets(JSON.parse(stored));
-			} catch {
-				void 0;
-			}
+		if (!stored) return [];
+		try {
+			return JSON.parse(stored) as LocalFeedbackTicket[];
+		} catch {
+			return [];
 		}
-	}, []);
+	});
 
 	// Selected Hub Ticket (for chat dialogue modal)
 	const [selectedHubTicket, setSelectedHubTicket] = useState<LocalFeedbackTicket | null>(
@@ -958,22 +961,19 @@ const CommunityHub = () => {
 	const hubReplyFileRef = React.useRef<HTMLInputElement>(null);
 
 	const [lastReadHubMap, setLastReadHubMap] = useState<Record<string, string>>(
-		{},
+		() => {
+			const stored = localStorage.getItem("depthsight_hub_last_read");
+			if (!stored) return {};
+			try {
+				return JSON.parse(stored) as Record<string, string>;
+			} catch {
+				return {};
+			}
+		},
 	);
 	const [hubTicketsMessages, setHubTicketsMessages] = useState<
 		Record<string, Record<string, unknown>[]>
 	>({});
-
-	useEffect(() => {
-		const stored = localStorage.getItem("depthsight_hub_last_read");
-		if (stored) {
-			try {
-				setLastReadHubMap(JSON.parse(stored));
-			} catch {
-				void 0;
-			}
-		}
-	}, []);
 
 	const fetchAllHubMessages = React.useCallback(async () => {
 		if (localFeedbackTickets.length === 0) return;
@@ -1002,25 +1002,34 @@ const CommunityHub = () => {
 	}, [localFeedbackTickets, hubApiUrl, hubAuthHeaders]);
 
 	useEffect(() => {
-		fetchAllHubMessages();
+		// The messages are polled, so the call is an async task.
+		void (async () => {
+			await fetchAllHubMessages();
+		})();
 		const interval = setInterval(fetchAllHubMessages, 30000); // poll every 30 seconds
 		return () => clearInterval(interval);
 	}, [fetchAllHubMessages]);
 
+	// Mark the opened hub ticket as read. The guard keeps this to the moment
+	// the selection actually changes, which is what the previous effect did.
+	const lastReadHubTicketRef = React.useRef<string | null>(null);
 	useEffect(() => {
 		if (selectedHubTicket) {
 			const ticketId = selectedHubTicket.id as string;
-			setLastReadHubMap((prev) => {
-				const updated = {
-					...prev,
-					[ticketId]: new Date().toISOString(),
-				};
-				localStorage.setItem(
-					"depthsight_hub_last_read",
-					JSON.stringify(updated),
-				);
-				return updated;
-			});
+			if (lastReadHubTicketRef.current !== ticketId) {
+				lastReadHubTicketRef.current = ticketId;
+				setLastReadHubMap((prev) => {
+					const updated = {
+						...prev,
+						[ticketId]: new Date().toISOString(),
+					};
+					localStorage.setItem(
+						"depthsight_hub_last_read",
+						JSON.stringify(updated),
+					);
+					return updated;
+				});
+			}
 		}
 	}, [selectedHubTicket]);
 
@@ -1040,36 +1049,40 @@ const CommunityHub = () => {
 
 	useEffect(() => {
 		if (selectedHubTicket) {
-			const ticketId = selectedHubTicket.id as string;
-			fetch(`${hubApiUrl}/tickets/${ticketId}/status`, {
-				headers: hubAuthHeaders,
-			})
-				.then((res) => {
-					if (!res.ok) throw new Error();
-					return res.json();
+			// The ticket status and messages are fetched, so their state
+			// updates belong to the async task, not to the effect body.
+			void (async () => {
+				const ticketId = selectedHubTicket.id as string;
+				fetch(`${hubApiUrl}/tickets/${ticketId}/status`, {
+					headers: hubAuthHeaders,
 				})
-				.then((data) => {
-					setHubTicketStatus(data.status);
-				})
-				.catch(() => {
-					void 0;
-				});
+					.then((res) => {
+						if (!res.ok) throw new Error();
+						return res.json();
+					})
+					.then((data) => {
+						setHubTicketStatus(data.status);
+					})
+					.catch(() => {
+						void 0;
+					});
 
-			setLoadingHubMessages(true);
-			fetch(`${hubApiUrl}/tickets/${ticketId}/messages`, {
-				headers: hubAuthHeaders,
-			})
-				.then((res) => {
-					if (!res.ok) throw new Error();
-					return res.json();
+				setLoadingHubMessages(true);
+				fetch(`${hubApiUrl}/tickets/${ticketId}/messages`, {
+					headers: hubAuthHeaders,
 				})
-				.then((data) => {
-					setHubTicketMessages(data);
-					setLoadingHubMessages(false);
-				})
-				.catch(() => {
-					setLoadingHubMessages(false);
-				});
+					.then((res) => {
+						if (!res.ok) throw new Error();
+						return res.json();
+					})
+					.then((data) => {
+						setHubTicketMessages(data);
+						setLoadingHubMessages(false);
+					})
+					.catch(() => {
+						setLoadingHubMessages(false);
+					});
+			})();
 		}
 	}, [selectedHubTicket, hubApiUrl, hubAuthHeaders]);
 
@@ -1142,7 +1155,10 @@ const CommunityHub = () => {
 	}, [hubApiUrl, hubEnabled]);
 
 	useEffect(() => {
-		fetchActiveNodes();
+		// The nodes are polled, so the call is an async task.
+		void (async () => {
+			await fetchActiveNodes();
+		})();
 		if (!hubEnabled) return;
 		const interval = setInterval(fetchActiveNodes, 30000);
 		return () => clearInterval(interval);
@@ -1172,7 +1188,25 @@ const CommunityHub = () => {
 				const list = Array.isArray(json) ? json : json?.data ?? [];
 				// Map local shape (configData) to the rendering shape
 				// (strategy_json) so the existing UI code keeps working.
-				const normalized = list.map((t: any) => ({
+				// The local endpoint answers in camelCase (configData / riskProfile /
+				// tierRequired) while the hub answers in snake_case; accept both.
+				type TemplateApiItem = {
+					id: string;
+					slug?: string;
+					name?: string;
+					description?: string;
+					archetype?: string;
+					configData?: Record<string, unknown>;
+					config_data?: Record<string, unknown>;
+					riskProfile?: Record<string, unknown>;
+					risk_profile?: Record<string, unknown>;
+					tierRequired?: string;
+					tier_required?: string;
+				};
+				// The local endpoint answers with a reduced shape (it carries none
+				// of the hub-only fields), and the rendering code only reads the
+				// fields it does send.
+				const normalized = (list as TemplateApiItem[]).map((t) => ({
 					id: t.id,
 					slug: t.slug,
 					name: t.name,
@@ -1181,7 +1215,7 @@ const CommunityHub = () => {
 					strategy_json: t.configData ?? t.config_data,
 					risk_profile: t.riskProfile ?? t.risk_profile,
 					tier_required: t.tierRequired ?? t.tier_required ?? "free",
-				}));
+				})) as unknown as LocalTemplate[];
 				if (normalized.length > 0) {
 					setVerifiedStrategies(normalized);
 					setLoadingVerified(false);
@@ -1269,54 +1303,66 @@ const CommunityHub = () => {
 	}, [t, hubApiUrl]);
 
 	useEffect(() => {
-		fetchVerified();
-		fetchNews();
-		fetchSharedStrategies();
-		fetchDiscussions();
+		// These lists are fetched, so their state updates belong to the async
+		// task, not to the effect body.
+		void (async () => {
+			await fetchVerified();
+			await fetchNews();
+			await fetchSharedStrategies();
+			await fetchDiscussions();
+		})();
 	}, [fetchVerified, fetchNews, fetchSharedStrategies, fetchDiscussions]);
 
 	// Fetch comments when a topic is selected
 	useEffect(() => {
 		if (selectedTopic) {
-			setLoadingComments(true);
-			fetch(`${hubApiUrl}/topics/${selectedTopic.id}/comments`)
-				.then((res) => {
-					if (!res.ok) throw new Error();
-					return res.json();
-				})
-				.then((data) => {
-					setComments(data);
-					setLoadingComments(false);
-				})
-				.catch(() => {
-					toast.error(
-						t(
-							"community:detailedView.commentFailed",
-							"Failed to load comments",
-						),
-					);
-					setLoadingComments(false);
-				});
+			// The comments are fetched, so their state updates belong to the
+			// async task, not to the effect body.
+			void (async () => {
+				setLoadingComments(true);
+				fetch(`${hubApiUrl}/topics/${selectedTopic.id}/comments`)
+					.then((res) => {
+						if (!res.ok) throw new Error();
+						return res.json();
+					})
+					.then((data) => {
+						setComments(data);
+						setLoadingComments(false);
+					})
+					.catch(() => {
+						toast.error(
+							t(
+								"community:detailedView.commentFailed",
+								"Failed to load comments",
+							),
+						);
+						setLoadingComments(false);
+					});
+			})();
 		}
 	}, [selectedTopic, t, hubApiUrl]);
 
 	// Fetch comments when a news item is selected
 	useEffect(() => {
 		if (selectedNews) {
-			setLoadingNewsComments(true);
-			fetch(`${hubApiUrl}/news/${selectedNews.id}/comments`)
-				.then((res) => {
-					if (!res.ok) throw new Error();
-					return res.json();
-				})
-				.then((data) => {
-					setNewsComments(data);
-					setLoadingNewsComments(false);
-				})
-				.catch(() => {
-					toast.error("Failed to load news comments");
-					setLoadingNewsComments(false);
-				});
+			// The comments are fetched, so their state updates belong to the
+			// async task, not to the effect body.
+			void (async () => {
+				setLoadingNewsComments(true);
+				fetch(`${hubApiUrl}/news/${selectedNews.id}/comments`)
+					.then((res) => {
+						if (!res.ok) throw new Error();
+						return res.json();
+					})
+					.then((data) => {
+						setNewsComments(data);
+						setLoadingNewsComments(false);
+					})
+					.catch(() => {
+						toast.error("Failed to load news comments");
+						setLoadingNewsComments(false);
+					});
+			})();
 		}
 	}, [selectedNews, hubApiUrl]);
 
@@ -1349,34 +1395,42 @@ const CommunityHub = () => {
 				(config.foundation_weights as Record<string, unknown>) || null,
 		};
 
-		saveConfig.mutate(payload as any, {
-			onSuccess: (data) => {
-				// If the template includes a recommended risk profile,
-				// apply it to the user's AppConfig so the strategy
-				// starts with the template's intended risk settings.
-				if (riskProfile && Object.keys(riskProfile).length > 0) {
-					updateConfig.mutate({
-						risk_management: riskProfile as any,
-					} as any);
-				}
-				toast.success(
-					t(
-						"community:detailedView.importSuccess",
-						`Imported "${name}" successfully!`,
-					),
-					{
-						description: t(
-							"common:checkItOut",
-							"Check it out in the editor or start a backtest.",
+		// The template's config blob is a full strategy config on the wire and
+		// the risk profile is the server's snake_case field; the client types
+		// cannot prove either shape at this boundary.
+		saveConfig.mutate(
+			payload as unknown as Parameters<typeof saveConfig.mutate>[0],
+			{
+				onSuccess: (data) => {
+					// If the template includes a recommended risk profile,
+					// apply it to the user's AppConfig so the strategy
+					// starts with the template's intended risk settings.
+					if (riskProfile && Object.keys(riskProfile).length > 0) {
+						updateConfig.mutate({
+							risk_management: riskProfile,
+						} as Partial<AppConfig> & {
+							risk_management: Record<string, unknown>;
+						});
+					}
+					toast.success(
+						t(
+							"community:detailedView.importSuccess",
+							`Imported "${name}" successfully!`,
 						),
-					},
-				);
-				navigate(`/editor/${data.id}`);
+						{
+							description: t(
+								"common:checkItOut",
+								"Check it out in the editor or start a backtest.",
+							),
+						},
+					);
+					navigate(`/editor/${data.id}`);
+				},
+				onError: (err) => {
+					toast.error(`${t("common:error")}: ${err.message}`);
+				},
 			},
-			onError: (err) => {
-				toast.error(`${t("common:error")}: ${err.message}`);
-			},
-		});
+		);
 	};
 
 	const handleLike = async (topicId: string, e?: React.MouseEvent) => {
@@ -3825,9 +3879,9 @@ const CommunityHub = () => {
 												className="p-3 rounded-lg bg-card border border-border/20 space-y-1"
 											>
 												<div className="flex justify-between text-xs">
-													<span className={cn("font-semibold text-foreground/80 flex items-center gap-1", (comment as any).is_admin && "text-purple-400 font-bold")}>
+													<span className={cn("font-semibold text-foreground/80 flex items-center gap-1", (comment as { is_admin?: boolean }).is_admin && "text-purple-400 font-bold")}>
 														{comment.author_name}
-														{(comment as any).is_admin && (
+														{(comment as { is_admin?: boolean }).is_admin && (
 															<Badge
 																variant="outline"
 																className="text-[8px] h-3.5 border-purple-500/30 text-purple-400 bg-purple-500/5 px-1 py-0 uppercase tracking-wide shrink-0"

@@ -68,32 +68,44 @@ const AdminSupportPage: React.FC = () => {
 		statusFilter === "all" ? undefined : statusFilter,
 	);
 
-	const [lastReadMap, setLastReadMap] = useState<Record<string, string>>({});
-
-	React.useEffect(() => {
+	const [lastReadMap, setLastReadMap] = useState<Record<string, string>>(() => {
 		const stored = localStorage.getItem("depthsight_admin_last_read");
-		if (stored) {
-			try {
-				setLastReadMap(JSON.parse(stored));
-			} catch {
-				void 0;
-			}
+		if (!stored) return {};
+		try {
+			return JSON.parse(stored) as Record<string, string>;
+		} catch {
+			return {};
 		}
-	}, []);
+	});
 
+	// Mark the opened ticket as read. The guard keeps this to the moment the
+	// selection or its messages actually change, which is what the previous
+	// effect did.
+	const lastReadRef = React.useRef<{
+		id: string;
+		messages: unknown;
+	} | null>(null);
 	React.useEffect(() => {
 		if (selectedTicket && messages) {
-			setLastReadMap((prev) => {
-				const updated = {
-					...prev,
-					[selectedTicket.id]: new Date().toISOString(),
-				};
-				localStorage.setItem(
-					"depthsight_admin_last_read",
-					JSON.stringify(updated),
-				);
-				return updated;
-			});
+			const last = lastReadRef.current;
+			if (
+				!last ||
+				last.id !== selectedTicket.id ||
+				last.messages !== messages
+			) {
+				lastReadRef.current = { id: selectedTicket.id, messages };
+				setLastReadMap((prev) => {
+					const updated = {
+						...prev,
+						[selectedTicket.id]: new Date().toISOString(),
+					};
+					localStorage.setItem(
+						"depthsight_admin_last_read",
+						JSON.stringify(updated),
+					);
+					return updated;
+				});
+			}
 		}
 	}, [selectedTicket, messages]);
 

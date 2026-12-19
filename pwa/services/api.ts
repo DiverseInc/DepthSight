@@ -36,6 +36,27 @@ import type {
 
 export const API_BASE_URL = ""; // The proxy will handle the full URL
 
+export class ApiError extends Error {
+	errorId?: string;
+
+	constructor(message: string, errorId?: string) {
+		super(message);
+		this.name = "ApiError";
+		this.errorId = errorId;
+	}
+}
+
+/**
+ * Append the server's generated reference id when the response body carried
+ * one. Falls back to the original message byte-for-byte otherwise.
+ */
+export const withErrorReference = (error: unknown, message: string): string => {
+	const errorId = error instanceof ApiError ? error.errorId : undefined;
+	return typeof errorId === "string" && errorId.trim() !== ""
+		? `${message}\n\nReference: ${errorId.trim()}`
+		: message;
+};
+
 // --- Helper Functions ---
 
 const getAuthToken = (): string | null => {
@@ -140,15 +161,20 @@ const apiFetch = async <T = unknown>(
 	}
 
 	if (!response.ok) {
-		let errorData;
+		let errorData: { error?: string; error_id?: unknown };
 		try {
 			errorData = await response.json();
 		} catch {
 			errorData = { error: `HTTP error! status: ${response.status}` };
 		}
 		console.error(`API Error on ${endpoint}:`, errorData);
-		throw new Error(
+		const errorId =
+			typeof errorData.error_id === "string" && errorData.error_id.trim() !== ""
+				? errorData.error_id.trim()
+				: undefined;
+		throw new ApiError(
 			errorData.error || `Request failed with status ${response.status}`,
+			errorId,
 		);
 	}
 

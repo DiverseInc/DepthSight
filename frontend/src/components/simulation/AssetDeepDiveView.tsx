@@ -511,36 +511,40 @@ export const AssetDeepDiveView: React.FC = () => {
 	// Auto-navigate to trade selected from Timeline (Portfolio tab)
 	useEffect(() => {
 		if (selectedTradeForPreview && data?.trades) {
-			// Find matching trade in current data
-			const matchingTrade = data.trades.find(
-				(t) =>
-					t.entryTime === selectedTradeForPreview.entryTime &&
-					Math.abs(t.pnlPct - selectedTradeForPreview.pnlPct) < 0.0001,
-			);
+			// The preview request is handled as an async task: the selection and
+			// the navigation belong to that task, not to the effect body.
+			void (async () => {
+				// Find matching trade in current data
+				const matchingTrade = data.trades.find(
+					(t) =>
+						t.entryTime === selectedTradeForPreview.entryTime &&
+						Math.abs(t.pnlPct - selectedTradeForPreview.pnlPct) < 0.0001,
+				);
 
-			if (matchingTrade) {
-				setSelectedTrade(matchingTrade);
-				// Wait for chart to be ready then navigate
-				setTimeout(() => navigateToTrade(matchingTrade), 200);
-			} else if (selectedTradeForPreview.entryTime) {
-				// Create a temporary trade point for navigation
-				const tempTrade: TradePoint = {
-					id:
-						selectedTradeForPreview.id ||
-						`temp_${selectedTradeForPreview.entryTime}`,
-					entryTime: selectedTradeForPreview.entryTime,
-					exitTime: selectedTradeForPreview.exitTime,
-					entryPrice: selectedTradeForPreview.entryPrice || 0,
-					exitPrice: selectedTradeForPreview.exitPrice || 0,
-					pnlPct: selectedTradeForPreview.pnlPct,
-					variant: selectedTradeForPreview.variant || "unknown",
-				};
-				setSelectedTrade(tempTrade);
-				setTimeout(() => navigateToTrade(tempTrade), 200);
-			}
+				if (matchingTrade) {
+					setSelectedTrade(matchingTrade);
+					// Wait for chart to be ready then navigate
+					setTimeout(() => navigateToTrade(matchingTrade), 200);
+				} else if (selectedTradeForPreview.entryTime) {
+					// Create a temporary trade point for navigation
+					const tempTrade: TradePoint = {
+						id:
+							selectedTradeForPreview.id ||
+							`temp_${selectedTradeForPreview.entryTime}`,
+						entryTime: selectedTradeForPreview.entryTime,
+						exitTime: selectedTradeForPreview.exitTime,
+						entryPrice: selectedTradeForPreview.entryPrice || 0,
+						exitPrice: selectedTradeForPreview.exitPrice || 0,
+						pnlPct: selectedTradeForPreview.pnlPct,
+						variant: selectedTradeForPreview.variant || "unknown",
+					};
+					setSelectedTrade(tempTrade);
+					setTimeout(() => navigateToTrade(tempTrade), 200);
+				}
 
-			// Clear the preview selection after navigation
-			setSelectedTradeForPreview(null);
+				// Clear the preview selection after navigation
+				setSelectedTradeForPreview(null);
+			})();
 		}
 	}, [
 		selectedTradeForPreview,

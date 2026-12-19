@@ -9,7 +9,6 @@ import { EvolutionTree } from "@/components/genome/EvolutionTree";
 import { GeneDetailsModal } from "@/components/genome/GeneDetailsModal";
 import { PageLayout } from "@/components/layout/PageLayout";
 import { PageEmptyState } from "@/components/shared/PageEmptyState";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import {
 	Card,

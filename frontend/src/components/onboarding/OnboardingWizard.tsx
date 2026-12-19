@@ -9,7 +9,6 @@ import {
   FlaskConical,
   KeyRound,
   Rocket,
-  Sparkles,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -491,7 +490,6 @@ const Step3 = ({
   onConvert,
   onBack,
   onFinish,
-  onSkip,
 }: {
   configId: string | null;
   apiKeyId: number | null;

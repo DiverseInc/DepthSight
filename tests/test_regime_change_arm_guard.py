@@ -125,15 +125,18 @@ async def test_arming_the_stop_without_a_screener_feed_is_refused_with_503(
         "503 when the deployment has no screener feed to deliver the regime "
         f"data. Got {response.status_code}: {response.text}"
     )
-    # Pin the exact body shape the app's HTTPException handler produces
-    # (api/depthsight_api.py:2196-2200), so this new response cannot quietly
-    # drift away from the shape the neighbouring DYNAMIC 503 already uses.
+    # Every 5xx body is sanitized centrally (api/depthsight_api.py ->
+    # http_exception_handler_custom): the client gets the generic message plus
+    # a reference id, and the specific refusal detail stays server-side.
     body = response.json()
-    assert body["detail"] is None, (
-        f"the 503 must use the app's HTTPException body shape. Got: {body!r}"
+    assert body["error"] == "Internal Server Error", (
+        f"the 503 must use the app's generic 5xx shape. Got: {body!r}"
     )
-    assert "breakeven_on_regime_change" in body["error"], (
-        f"the 503 must name the option it refused. Got: {body!r}"
+    assert body["detail"] == (
+        "An unexpected error occurred. Quote the reference id when you contact support."
+    ), f"the 503 must not disclose its raw detail. Got: {body!r}"
+    assert body.get("error_id"), (
+        f"the 503 must carry a reference id. Got: {body!r}"
     )
 
 

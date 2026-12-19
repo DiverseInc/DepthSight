@@ -4,7 +4,7 @@ import { MemoryBank } from "./MemoryBank";
 import { AutopilotTerminal } from "./AutopilotTerminal";
 
 interface AgentWorkspaceProps {
-	onStrategyGenerated: (strategyJson: Record<string, any>) => void;
+	onStrategyGenerated: (strategyJson: Record<string, unknown>) => void;
 }
 
 export const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({ onStrategyGenerated }) => {

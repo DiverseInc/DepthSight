@@ -3,7 +3,6 @@
 import type React from "react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useAuth } from "../contexts/AuthContext";
 import {
 	effectiveOracleConfidence,
 	oracleLaunchRefusal,
@@ -43,10 +42,6 @@ const LaunchStrategyModal: React.FC<LaunchStrategyModalProps> = ({
 	strategy,
 }) => {
 	const { t } = useTranslation("pwa-common");
-	const { user } = useAuth();
-	const isAdmin = user?.role === "admin";
-	const isPro = user?.plan === "pro";
-
 	// The oracle is NOT available to everyone. It was a constant here:
 	//
 	//     const canUseOracle = true; // Oracle is available to everyone
