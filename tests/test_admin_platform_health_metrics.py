@@ -339,6 +339,24 @@ def test_the_schema_refuses_a_status_that_disagrees_with_the_value():
             }
         )
 
+    # A metric with no status at all. A null with no status is
+    # indistinguishable from a broken client, so the map must describe
+    # every metric the response carries.
+    with pytest.raises(ValidationError):
+        SystemMetrics(
+            **{
+                "average_response_time_ms": None,
+                "uptime_30_days_percent": None,
+                "total_requests_24h": None,
+                "error_rate_24h": None,
+                "metric_status": {
+                    "average_response_time_ms": "not_collected",
+                    "uptime_30_days_percent": "not_collected",
+                    "total_requests_24h": "not_collected",
+                },
+            }
+        )
+
 
 def test_the_guard_also_runs_on_the_http_response_path():
     """The check must not be a rule that only applies in the test file.

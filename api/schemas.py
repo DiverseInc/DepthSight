@@ -2941,9 +2941,22 @@ class SystemMetrics(BaseModel):
             "total_requests_24h": self.total_requests_24h,
             "error_rate_24h": self.error_rate_24h,
         }
+        missing = [key for key in values if key not in self.metric_status]
+        if missing:
+            raise ValueError(
+                f"metric_status does not describe {missing}: a null with no "
+                f"status is indistinguishable from a broken client"
+            )
+        unknown = [key for key in self.metric_status if key not in values]
+        if unknown:
+            raise ValueError(
+                f"metric_status names {unknown}, which is not one of the "
+                f"metrics this response carries: a status may only describe "
+                f"a metric that is actually there"
+            )
         for key, value in values.items():
-            status = self.metric_status.get(key)
-            if status is not None and status not in ("measured", "not_collected"):
+            status = self.metric_status[key]
+            if status not in ("measured", "not_collected"):
                 raise ValueError(
                     f"{key} has an unknown metric_status {status!r}: expected "
                     f"'measured' or 'not_collected'"
@@ -2957,13 +2970,6 @@ class SystemMetrics(BaseModel):
                 raise ValueError(
                     f"{key} has a value but its metric_status is {status!r}: "
                     f"a value may only be published as 'measured'"
-                )
-        for key in self.metric_status:
-            if key not in values:
-                raise ValueError(
-                    f"metric_status names {key!r}, which is not one of the "
-                    f"metrics this response carries: a status may only "
-                    f"describe a metric that is actually there"
                 )
         return self
 
