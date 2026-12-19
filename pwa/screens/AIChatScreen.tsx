@@ -10,7 +10,7 @@ import { ICONS } from "../constants";
 import { useAIChat } from "../contexts/AIChatContext";
 import { api, withErrorReference } from "../services/api";
 import { useStrategyEditorStore } from "../stores/strategyEditorStore";
-import type { Message, StrategyConfig } from "../types";
+import type { Message, StrategyConfig, StrategyConfigData } from "../types";
 import { Paperclip, X } from "lucide-react";
 import { AgentWorkspace } from "../components/agent/AgentWorkspace";
 
@@ -19,6 +19,16 @@ const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 const getImageSrc = (base64: string, mimeType = "image/jpeg") =>
 	base64.startsWith("data:") ? base64 : `data:${mimeType};base64,${base64}`;
+
+/**
+ * The AI returns a strategy either bare (the config itself) or wrapped in a
+ * `config_data` envelope. Narrow an unknown payload to a strategy-config
+ * object before handing it to the editor.
+ */
+const isStrategyConfigObject = (
+	value: unknown,
+): value is Partial<StrategyConfigData> =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
 
 const processImageFile = (file: File): Promise<{ base64: string; type: string }> => {
 	if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
@@ -76,7 +86,14 @@ const containsGenerationTrigger = (text: string): boolean => {
 };
 
 interface AIChatScreenProps {
-	onStrategyGenerated: (strategyJson: Partial<StrategyConfig>) => void;
+	/**
+	 * Receives the strategy the AI produced. The AI answers with the strategy
+	 * config itself, so the payload is the config content, optionally wrapped
+	 * in a `config_data` envelope.
+	 */
+	onStrategyGenerated: (
+		strategyJson: Partial<StrategyConfig> | Partial<StrategyConfigData>,
+	) => void;
 }
 
 const AIChatScreen: React.FC<AIChatScreenProps> = ({ onStrategyGenerated }) => {
@@ -188,10 +205,16 @@ const AIChatScreen: React.FC<AIChatScreenProps> = ({ onStrategyGenerated }) => {
 		}
 	};
 
-	const handleGenerateClick = (strategyJson: any) => {
-		if (strategyJson) {
-			onStrategyGenerated(strategyJson.config_data || strategyJson);
+	const handleGenerateClick = (
+		strategyJson: StrategyConfigData | null | undefined,
+	) => {
+		if (!strategyJson) return;
+		const configData = strategyJson.config_data;
+		if (isStrategyConfigObject(configData)) {
+			onStrategyGenerated(configData);
+			return;
 		}
+		onStrategyGenerated(strategyJson);
 	};
 
 	const handleGenerateStrategy = async () => {

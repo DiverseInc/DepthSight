@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next";
 import { Input } from "../components/ui/Input";
 import { useAuth } from "../contexts/AuthContext";
 import ForgotPasswordScreen from "./ForgotPasswordScreen";
-import { GoogleLogin } from "@react-oauth/google";
+import { CredentialResponse, GoogleLogin } from "@react-oauth/google";
 
 const AuthScreen: React.FC = () => {
 	const [isLogin, setIsLogin] = useState(true);
@@ -128,7 +128,9 @@ const AuthScreen: React.FC = () => {
 		}
 	};
 
-	const handleGoogleSuccess = async (credentialResponse: any) => {
+	const handleGoogleSuccess = async (
+		credentialResponse: CredentialResponse,
+	) => {
 		if (!credentialResponse.credential) return;
 
 		setLoading(true);
