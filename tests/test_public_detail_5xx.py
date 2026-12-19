@@ -5,7 +5,7 @@ THE DEFECT THIS PINS
 --------------------
 `api/depthsight_api.py` -> `http_exception_handler_custom` masks EVERY 5xx
 body, so no route can leak a stack trace, a SQL statement or a bound
-parameter. That mask is right and it stays.
+parameter to a client. That mask is right and it stays.
 
 The cost of the mask was measured on production on 2026-12-19:
 `GET /api/v1/notifications/vapid_public_key` answered **503** with
@@ -15,28 +15,37 @@ while the route's own detail -- "Notification service is not configured." --
 was discarded. The reader was told nothing except a reference id, and the one
 fact that would have explained the outage was thrown away.
 
+The same mask also hides main's OWN deliberate refusals: the API refuses a
+DYNAMIC symbol selection and a regime-change stop with an explanation the
+customer can act on, and on main both explanations are masked into
+"Internal Server Error". Measured consequence: after merging PR #54 onto
+main, 7 of PR #54's own new tests fail because they assert the message.
+
 THE FIX
 -------
 `api/errors.py` adds `PublicDetailHTTPException`. A route that raises it
-publishes its own hand-written detail; every other 5xx keeps the generic
-body and the reference id.
+publishes its own registered reason; every other 5xx keeps the generic body
+and the reference id.
 
-THE RULE THAT MAKES IT SAFE
+THE RULES THAT MAKE IT SAFE
 ----------------------------
-Masking is still the DEFAULT, and the opt-in has two hard gates:
+Masking is still the DEFAULT, and the opt-in has three hard gates:
 
-  * the detail must be a LITERAL string -- no f-string, no `str(e)`; and
-  * only the two route modules listed in `ALLOWED_OPT_IN_FILES` may use the
-    class at all.
+  * the status code must be a 5xx -- a 4xx keeps the normal body shape;
+  * the detail must be one of the REGISTERED reasons in
+    `api/errors.py` PUBLISHABLE_5XX_DETAILS, checked at CONSTRUCTION, so an
+    alias, a concatenation or `str(e)` is refused before it can exist;
+  * only the allow-listed modules may use the class at all.
 
-Both gates are enforced by walking the real source with `ast`, so a later
-change that interpolates an exception into a published detail fails the
-build instead of quietly shipping a leak.
+The construction-time check is the security boundary, not a style rule: a
+source scan cannot see `P = PublicDetailHTTPException; P(503, str(e))`, so the
+scan alone would let a leak through. The registry closes it however the
+exception is built. This file checks all three.
 """
 
 import ast
 import json
-import os
+import logging
 from pathlib import Path
 
 import pytest
@@ -44,8 +53,9 @@ from fastapi import HTTPException as FastAPIHTTPException
 from fastapi.routing import APIRoute
 from starlette.requests import Request
 
+import api.errors as errors_module
 from api.depthsight_api import app, http_exception_handler_custom
-from api.errors import PublicDetailHTTPException
+from api.errors import PUBLISHABLE_5XX_DETAILS, PublicDetailHTTPException
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 API_DIR = REPO_ROOT / "api"
@@ -85,6 +95,32 @@ def _body(response) -> dict:
     return json.loads(response.body.decode())
 
 
+class _LogCapture(logging.Handler):
+    """Captures FORMATTED log records -- the traceback is part of the text."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.lines: list[str] = []
+        self.setFormatter(logging.Formatter("%(levelname)s %(name)s %(message)s"))
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.lines.append(self.format(record))
+
+    @property
+    def text(self) -> str:
+        return "\n".join(self.lines)
+
+
+def _capture(logger_name: str) -> _LogCapture:
+    handler = _LogCapture()
+    logging.getLogger(logger_name).addHandler(handler)
+    return handler
+
+
+def _release(logger_name: str, handler: _LogCapture) -> None:
+    logging.getLogger(logger_name).removeHandler(handler)
+
+
 # ---------------------------------------------------------------------------
 # 1. The opt-in branch publishes the detail
 # ---------------------------------------------------------------------------
@@ -116,6 +152,39 @@ async def test_a_public_detail_5xx_carries_no_reference_id():
     assert "error_id" not in _body(response)
 
 
+async def test_the_published_detail_is_written_to_the_server_log():
+    """The reader gets the reason; the operator gets it in the log too."""
+    capture = _capture("api.depthsight_api")
+    try:
+        exc = PublicDetailHTTPException(status_code=503, detail=SAFE_DETAIL)
+        await http_exception_handler_custom(_request(), exc)
+    finally:
+        _release("api.depthsight_api", capture)
+
+    assert SAFE_DETAIL in capture.text
+    # A deliberate configuration gap is not an internal error.
+    assert "WARNING" in capture.text
+    assert "ERROR" not in capture.text
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        errors_module.REASON_DYNAMIC_SELECTION_UNAVAILABLE,
+        errors_module.REASON_REGIME_STOP_UNAVAILABLE,
+        errors_module.REASON_START_COMMAND_FAILED,
+        errors_module.REASON_STOP_COMMAND_FAILED,
+    ],
+)
+async def test_every_registered_reason_publishes_itself(reason):
+    """Each registered reason reaches the client unchanged."""
+    exc = PublicDetailHTTPException(status_code=503, detail=reason)
+
+    response = await http_exception_handler_custom(_request(), exc)
+
+    assert _body(response)["detail"] == reason
+
+
 # ---------------------------------------------------------------------------
 # 2. The default is unchanged: every other 5xx is still masked
 # ---------------------------------------------------------------------------
@@ -136,6 +205,25 @@ async def test_a_plain_5xx_still_returns_the_generic_body(status_code):
     assert payload["error"] == "Internal Server Error"
 
 
+async def test_the_masked_5xx_logs_the_real_detail_under_the_same_reference_id():
+    """The mask's two halves stay joined.
+
+    The client gets an id; the server log must carry the SAME id next to the
+    real detail, or the id is useless to support.
+    """
+    capture = _capture("api.depthsight_api")
+    try:
+        exc = FastAPIHTTPException(status_code=500, detail=LEAKY_DETAIL)
+        response = await http_exception_handler_custom(_request(), exc)
+    finally:
+        _release("api.depthsight_api", capture)
+
+    error_id = _body(response)["error_id"]
+    assert error_id in capture.text
+    assert LEAKY_DETAIL in capture.text
+    assert LEAKY_DETAIL not in response.body.decode()
+
+
 async def test_a_plain_5xx_and_a_public_detail_5xx_are_different_bodies():
     """The two branches must not overlap."""
     plain = await http_exception_handler_custom(
@@ -148,8 +236,99 @@ async def test_a_plain_5xx_and_a_public_detail_5xx_are_different_bodies():
     assert plain.body != public.body
 
 
+async def test_a_4xx_body_is_byte_for_byte_unchanged():
+    """The opt-in must not touch the 4xx shape."""
+    response = await http_exception_handler_custom(
+        _request(), FastAPIHTTPException(status_code=404, detail="Task not found in DB")
+    )
+
+    assert response.body == b'{"error":"Task not found in DB","detail":null}'
+
+
 # ---------------------------------------------------------------------------
-# 3. The subclass is really routed to the custom handler
+# 3. The construction-time gates: the security boundary
+# ---------------------------------------------------------------------------
+
+
+def test_an_unregistered_detail_is_refused_at_construction():
+    """A detail that is not a registered reason can never exist.
+
+    This is what closes the alias hole: the refusal happens in the
+    constructor, so it does not matter HOW the exception is built.
+    """
+    with pytest.raises(ValueError):
+        PublicDetailHTTPException(status_code=503, detail=LEAKY_DETAIL)
+
+
+def test_an_aliased_construction_cannot_publish_an_unregistered_detail():
+    """THE ALIAS HOLE.
+
+    `P = PublicDetailHTTPException; P(503, str(e))` is invisible to a scan of
+    the call sites, so a source-level gate alone would let the leak through.
+    The registry refuses it whatever the name used to build it.
+    """
+    Alias = PublicDetailHTTPException
+
+    with pytest.raises(ValueError):
+        Alias(status_code=503, detail=LEAKY_DETAIL)
+
+
+def test_a_computed_detail_is_refused_at_construction():
+    """A detail built at runtime is not a registered reason.
+
+    The registry is VALUE-based, and that is the right axis: what reaches the
+    client is the string, so what is checked is the string. A computed value
+    that happens to equal a registered reason publishes that registered reason
+    -- which is safe -- while a computed value that is NOT registered is
+    refused outright.
+    """
+    computed = f"Failed to create genetic run: {LEAKY_DETAIL}"
+
+    with pytest.raises(ValueError):
+        PublicDetailHTTPException(status_code=503, detail=computed)
+
+
+def test_a_computed_detail_that_equals_a_registered_reason_is_allowed():
+    """The registry checks the VALUE, so a rebuilt registered reason is fine."""
+    computed = "Notification service is " + "not configured."
+
+    exc = PublicDetailHTTPException(status_code=503, detail=computed)
+
+    assert exc.detail == SAFE_DETAIL
+
+
+def test_a_4xx_cannot_take_the_opt_in():
+    """A 4xx must keep the normal body shape, so the class refuses it."""
+    with pytest.raises(ValueError):
+        PublicDetailHTTPException(
+            status_code=404, detail="Notification service is not configured."
+        )
+
+
+def test_the_registry_is_not_empty_and_holds_only_sentences():
+    """The registry is the review gate, so it must be readable prose."""
+    assert PUBLISHABLE_5XX_DETAILS
+    for detail in PUBLISHABLE_5XX_DETAILS:
+        assert isinstance(detail, str)
+        assert detail.endswith(".")
+        assert "Traceback" not in detail
+        assert "  File \"" not in detail
+
+
+def test_every_registered_reason_is_reachable_from_a_call_site():
+    """A registered reason nobody publishes is dead weight -- and a sign that
+    the registry and the routes have drifted apart."""
+    published = {
+        value
+        for _, call in _opt_in_call_sites()
+        for value in [_resolve_detail(call)]
+        if value is not None
+    }
+    assert published == set(PUBLISHABLE_5XX_DETAILS)
+
+
+# ---------------------------------------------------------------------------
+# 4. The subclass is really routed to the custom handler
 # ---------------------------------------------------------------------------
 
 
@@ -183,7 +362,7 @@ async def test_the_public_detail_subclass_reaches_the_custom_handler():
 
 
 # ---------------------------------------------------------------------------
-# 4. The measured production path
+# 5. The measured production path
 # ---------------------------------------------------------------------------
 
 
@@ -219,7 +398,7 @@ async def test_the_notifications_route_still_serves_the_key_when_it_is_set(
 
 
 # ---------------------------------------------------------------------------
-# 5. The gates: literal details, and only allow-listed modules
+# 6. The source gates: which modules may opt in, and with what
 # ---------------------------------------------------------------------------
 
 
@@ -239,6 +418,32 @@ def _opt_in_call_sites() -> list[tuple[str, ast.Call]]:
     return sites
 
 
+def _detail_argument(call: ast.Call):
+    for keyword in call.keywords:
+        if keyword.arg == "detail":
+            return keyword.value
+    if len(call.args) >= 2:
+        return call.args[1]
+    return None
+
+
+def _resolve_detail(call: ast.Call):
+    """The string a call site would publish, or None if it is not resolvable.
+
+    A literal resolves to itself. A NAME resolves to the module constant it
+    names. Anything else -- an f-string, a call, a concatenation -- resolves
+    to None, which is refused.
+    """
+    node = _detail_argument(call)
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.Name):
+        value = getattr(errors_module, node.id, None)
+        if isinstance(value, str):
+            return value
+    return None
+
+
 def test_at_least_one_opt_in_call_site_exists():
     """Guards against the test suite passing because the class is unused."""
     assert _opt_in_call_sites(), "no PublicDetailHTTPException call site found"
@@ -252,42 +457,22 @@ def test_only_allow_listed_modules_opt_in():
     )
 
 
-def test_every_published_detail_is_a_literal_string():
-    """THE LEAK GATE.
+def test_every_call_site_passes_a_registered_reason():
+    """The reason at a call site must resolve to one the registry knows.
 
-    `detail=str(e)` would turn the opt-in back into the very leak the mask
-    exists to prevent, so every call site's detail must be a plain string
-    literal -- never an f-string, a name, a call or a concatenation.
+    A detail that does not resolve (an f-string, a call, a concatenation) or
+    that resolves to something unregistered is refused: the registry check at
+    construction is the real boundary, and this makes the failure a build
+    failure instead of a runtime 500.
     """
     offenders = []
     for rel, call in _opt_in_call_sites():
-        detail_node = None
-        for keyword in call.keywords:
-            if keyword.arg == "detail":
-                detail_node = keyword.value
-        if detail_node is None and len(call.args) >= 2:
-            detail_node = call.args[1]
-        if detail_node is None:
-            offenders.append(f"{rel}: no detail argument")
-            continue
-        if not (isinstance(detail_node, ast.Constant) and isinstance(detail_node.value, str)):
-            offenders.append(f"{rel}: detail is not a string literal")
-    assert not offenders, "published 5xx details must be literals: " + "; ".join(offenders)
-
-
-def test_the_published_details_contain_no_path_or_stack_markers():
-    """A literal can still be a bad literal -- check it reads like a reason."""
-    for rel, call in _opt_in_call_sites():
-        for keyword in call.keywords:
-            if keyword.arg != "detail":
-                continue
-            value = keyword.value
-            if isinstance(value, ast.Constant) and isinstance(value.value, str):
-                text = value.value
-                assert "Traceback" not in text, f"{rel}: detail looks like a traceback"
-                assert "  File \"" not in text, f"{rel}: detail looks like a traceback"
-                assert text.endswith("."), f"{rel}: detail should read as a sentence"
-                assert len(text) < 120, f"{rel}: detail is too long to be a reason"
+        value = _resolve_detail(call)
+        if value is None:
+            offenders.append(f"{rel}: the detail does not resolve to a literal")
+        elif value not in PUBLISHABLE_5XX_DETAILS:
+            offenders.append(f"{rel}: {value!r} is not registered")
+    assert not offenders, "; ".join(offenders)
 
 
 def test_the_strategy_command_sites_publish_their_reason():
@@ -297,9 +482,11 @@ def test_the_strategy_command_sites_publish_their_reason():
     the one fact the operator needs, and the generic mask hides it.
     """
     source = (API_DIR / "routes" / "strategies.py").read_text(encoding="utf-8")
-    assert source.count("raise PublicDetailHTTPException(") >= 2
-    assert 'detail="Failed to send start strategy command to the bot."' in source
-    assert 'detail="Failed to send stop strategy command to the bot."' in source
+    assert source.count("raise PublicDetailHTTPException(") >= 4
+    assert "detail=REASON_START_COMMAND_FAILED" in source
+    assert "detail=REASON_STOP_COMMAND_FAILED" in source
+    assert "detail=REASON_DYNAMIC_SELECTION_UNAVAILABLE" in source
+    assert "detail=REASON_REGIME_STOP_UNAVAILABLE" in source
 
 
 def test_the_module_exposes_no_way_to_mark_an_arbitrary_exception():
@@ -320,10 +507,7 @@ def test_the_module_exposes_no_way_to_mark_an_arbitrary_exception():
             for target in node.targets:
                 if isinstance(target, ast.Name) and target.id == "public_detail":
                     offenders.append(f"assignment at line {node.lineno}")
-        if (
-            isinstance(node, ast.Constant)
-            and node.value == "public_detail"
-        ):
+        if isinstance(node, ast.Constant) and node.value == "public_detail":
             offenders.append(f"string literal at line {node.lineno}")
     assert not offenders, "the opt-in must be a type: " + "; ".join(offenders)
 
