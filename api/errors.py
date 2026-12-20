@@ -74,7 +74,9 @@ REASON_DYNAMIC_SELECTION_UNAVAILABLE = (
     "Dynamic symbol selection is not available on this deployment. "
     "It requires a reachable symbol screener, and there is no "
     "automatic fallback, so a dynamic strategy would start and then "
-    "never trade. Choose an explicit symbol instead (STATIC/FIXED), "
+    "never trade. This applies to every dynamic mode, including "
+    "DYNAMIC, DYNAMIC_NATR and DYNAMIC_ORACLE. Choose an explicit "
+    "symbol instead (STATIC/FIXED), "
     "or set SYMBOL_SELECTION_ALLOW_DYNAMIC=true if you have your own "
     "screener running."
 )

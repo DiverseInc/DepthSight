@@ -43,13 +43,17 @@ Three bugs this harness itself had, all of which made it report false comfort:
    started from. The same trust is the pytest path's: a spec whose pytest
    target has a KNOWN failure on the clean tree reports every mutant as
    caught, so the same key applies there.
+8. A vitest run in which EVERY test was SKIPPED still exits 0, and the
+   ``command`` path read that as "no failure" -- so the mutant was recorded
+   as SURVIVED, a false green. A summary that reports no executed test is
+   now a BROKEN run (no verdict), never a pass.
 
 So: line-ending-aware needles (CRLF and LF are both tried, because this
 repo's worktree is mixed), SHA-256 revert verification against a
 pre-mutation snapshot, a pre-mutation check that the tree was not touched
 by anyone else, an optional clean-tree baseline that a spec can ask the
-harness to enforce, SKIP exits non-zero, and a result that cannot be
-determined is INCONCLUSIVE -- never a kill.
+harness to enforce, SKIP exits non-zero, an all-skipped run is not a pass,
+and a result that cannot be determined is INCONCLUSIVE -- never a kill.
 
 NEVER run this concurrently with a test run or a reviewer. Both will read a
 file that is mid-mutation and report on code that does not exist.
@@ -287,7 +291,32 @@ def run_command(argv: list[str], timeout: int = 1800) -> tuple[int, str]:
             if line.strip()
         ][-3:]
         return 3, "NO TEST SUMMARY -- the test command did not run. Output:\n" + "\n".join(tail)
+    if summary_ran_no_test(summary):
+        # Every test was SKIPPED. The command still exits 0, so this would
+        # be recorded as "the mutant SURVIVED" -- a false green, and the
+        # exact thing this harness exists to prevent. A run in which no
+        # test ran is a BROKEN run, not a passing one.
+        return 3, "ALL TESTS SKIPPED -- the test command ran no test: " + summary
     return rc, summary
+
+
+def summary_ran_no_test(summary: str) -> bool:
+    """Did the summary say that NO test actually ran?
+
+    A vitest run in which every test is skipped still exits 0:
+
+        Tests  139 skipped (139)
+
+    That is not a pass. The harness would otherwise record the mutant as
+    SURVIVED, which is a false green.
+
+    A run that executed SOME tests is fine, however many were skipped:
+
+        Tests  2 failed | 137 passed | 1 skipped (140)
+    """
+    if "skipped" not in summary:
+        return False
+    return "passed" not in summary
 
 
 def eol_variants(text: str) -> list[bytes]:

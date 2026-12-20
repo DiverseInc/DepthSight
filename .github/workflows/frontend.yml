@@ -46,13 +46,41 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: |
+            frontend/package-lock.json
+            pwa/package-lock.json
 
       # A non-zero exit from any `run` step fails the job. There is
       # deliberately no error-tolerance flag anywhere in this workflow:
       # these five commands ARE the gate.
 
       - name: Install dependencies (npm ci)
+        run: npm ci
+
+      # The PWA IS PART OF THE FRONTEND'S PROGRAM, SO IT NEEDS ITS OWN
+      # DEPENDENCIES HERE.
+      #
+      # PR #58's front-end tests import the PWA's source on purpose (the PWA
+      # has no test runner of its own, so the repository's only front-end
+      # runner is where the PWA's decision function is exercised). That import
+      # pulls `pwa/**` into `frontend/`'s TypeScript program -- and
+      # TypeScript resolves a bare import from the DIRECTORY OF THE IMPORTING
+      # FILE. A file under `pwa/` therefore looks for `react`,
+      # `react-i18next`, `zustand`, `lucide-react`, `@tanstack/react-query`
+      # and `react-swipeable` in `pwa/node_modules` and then in the repo
+      # root; `frontend/node_modules` is NEVER consulted for it. With only
+      # `npm ci` in `frontend/`, `pwa/node_modules` does not exist, so every
+      # PWA file the program reaches fails with TS2307 and the typecheck
+      # gate goes red.
+      #
+      # This step ADDS work; it removes none. No step is skipped, no gate is
+      # relaxed, no flag is loosened: `npm ci` is the same strict,
+      # lockfile-only install the PWA's own Dockerfile uses, and it is what
+      # makes the typecheck below able to see the PWA's real types instead
+      # of "cannot find module". The PWA's own `npm run typecheck` (added
+      # in PR #77) keeps its own gate as well.
+      - name: Install the PWA's dependencies (npm ci)
+        working-directory: pwa
         run: npm ci
 
       - name: Lint

@@ -3,6 +3,12 @@
 import type React from "react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import {
+	effectiveOracleConfidence,
+	oracleLaunchRefusal,
+	savedDynamicMode,
+} from "../lib/oracleCapability";
+import { useOracleAvailability } from "../lib/useOracleAvailability";
 import type { DisplayStrategy } from "../types";
 
 interface LaunchStrategyModalProps {
@@ -53,7 +59,19 @@ const LaunchStrategyModal: React.FC<LaunchStrategyModalProps> = ({
 	strategy,
 }) => {
 	const { t } = useTranslation("pwa-common");
-	const canUseOracle = true; // Oracle is available to everyone
+	// The oracle is NOT available to everyone. It was a constant here:
+	//
+	//     const canUseOracle = true; // Oracle is available to everyone
+	//
+	// on a server whose api container logged, once per worker:
+	//     WARNING [api.simulation_router:122] - Oracle model not found at
+	//     /app/data/oracle_model.joblib
+	//
+	// The server is the only thing that knows, so the server is asked.
+	// The answer is NO until a real model is deployed, and the whole
+	// oracle UI below switches itself on the day one is.
+	const { oracleAvailable: canUseOracle, defaultConfidence } =
+		useOracleAvailability();
 
 	const [mode, setMode] = useState<"paper" | "live">("paper");
 	const [symbolSelectionMode, setSymbolSelectionMode] = useState<
@@ -66,8 +84,27 @@ const LaunchStrategyModal: React.FC<LaunchStrategyModalProps> = ({
 		"DYNAMIC_NATR" | "DYNAMIC_ORACLE"
 	>("DYNAMIC_NATR");
 	const [minNatr, setMinNatr] = useState(1.5);
-	const [oracleRegime, setOracleRegime] = useState("1");
-	const [oracleConfidence, setOracleConfidence] = useState(95);
+	// NO default regime and NO default confidence. Both are measurements
+	// only a loaded model could produce, and there is none: the old
+	// `useState("1")` / `useState(95)` put a regime and a 95% confidence on
+	// screen that no model had ever produced. They start unset and are
+	// filled from the strategy's OWN stored settings, when it has any.
+	const [oracleRegime, setOracleRegime] = useState<string | undefined>(
+		undefined,
+	);
+	const [oracleConfidence, setOracleConfidence] = useState<number | undefined>(
+		undefined,
+	);
+	// The confidence the customer SEES, and the one that is SENT. It is
+	// the customer's own choice when they made one, and otherwise the
+	// server's DECLARED threshold (sent as `oracleDefaultConfidence` on
+	// /api/v1/capabilities). It is never a number this client invented:
+	// the old `useState(95)` put a 95% confidence on screen that no model
+	// had ever produced.
+	const shownConfidence = effectiveOracleConfidence(
+		oracleConfidence,
+		defaultConfidence,
+	);
 	const [maxConcurrentSymbols, setMaxConcurrentSymbols] = useState(5);
 
 	// ML & Regime settings
@@ -98,10 +135,12 @@ const LaunchStrategyModal: React.FC<LaunchStrategyModalProps> = ({
 					}
 
 					if (configData.oracle_settings) {
-						setOracleRegime(
-							configData.oracle_settings.regime?.toString() || "1",
-						);
-						setOracleConfidence(configData.oracle_settings.confidence || 95);
+						// The strategy's OWN stored values, exactly as they are.
+						// The old `|| "1"` and `|| 95` invented a regime and a
+						// 95% confidence for a strategy that had never been
+						// given one.
+						setOracleRegime(configData.oracle_settings.regime?.toString());
+						setOracleConfidence(configData.oracle_settings.confidence);
 					}
 
 					setMaxConcurrentSymbols(configData.max_concurrent_symbols || 5);
@@ -123,14 +162,58 @@ const LaunchStrategyModal: React.FC<LaunchStrategyModalProps> = ({
 			return;
 		}
 
+		// A strategy the customer SAVED as an oracle strategy must not be
+		// relaunched under a different symbol-selection mode.
+		//
+		// It used to be:
+		//
+		//     dynamicMode: canUseOracle ? dynamicMode : "DYNAMIC_NATR",
+		//
+		// so with no oracle model the customer's DYNAMIC_ORACLE strategy
+		// was quietly relaunched as a NATR one -- a different strategy from
+		// the one they chose, launched without a word. There is no oracle
+		// filter to run, so the launch FAILS LOUDLY instead.
+		const savedMode = savedDynamicMode(strategy?.config_data);
+		if (oracleLaunchRefusal(savedMode, canUseOracle) === "ORACLE_UNAVAILABLE") {
+			alert(
+				t(
+					"launchStrategyModal.oracleUnavailableForSavedStrategy",
+					"This strategy was saved with the Oracle filter, and this server has no oracle model. It cannot be launched as it is.",
+				),
+			);
+			return;
+		}
+
+		// A regime filter needs a regime. The server's own contract
+		// refuses a DYNAMIC_ORACLE strategy without one
+		// (bot_module/symbol_selection.py: "oracle_regime must be provided
+		// for DYNAMIC_ORACLE mode"), so the client says it here rather
+		// than letting the launch fail later with no explanation.
+		if (
+			symbolSelectionMode === "DYNAMIC" &&
+			dynamicMode === "DYNAMIC_ORACLE" &&
+			canUseOracle &&
+			(oracleRegime === undefined || oracleRegime === "")
+		) {
+			alert(t("launchStrategyModal.oracleRegimeRequired"));
+			return;
+		}
+
 		onSubmit({
 			mode,
 			symbolSelectionMode,
 			symbols: symbolSelectionMode === "STATIC" ? symbols : undefined,
+			// The mode the customer chose. It is NOT silently replaced with
+			// another one: the case where the oracle is gone is refused
+			// above, loudly.
 			dynamicMode,
 			minNatr,
-			oracleRegime,
-			oracleConfidence,
+			// The regime and the confidence the customer chose, or the
+			// server's declared confidence threshold. With no oracle there
+			// are no oracle numbers to send: an ABSENT value is honest, a
+			// made-up 95 is not.
+			oracleRegime: canUseOracle ? oracleRegime : undefined,
+			oracleConfidence: canUseOracle ? (shownConfidence ?? undefined) : undefined,
 			maxConcurrentSymbols,
 			useMlConfirmation,
 			breakevenOnRegimeChange,
@@ -237,6 +320,20 @@ const LaunchStrategyModal: React.FC<LaunchStrategyModalProps> = ({
 							</option>
 						</select>
 
+						{/* THE ORACLE IS NOT AVAILABLE: say so, plainly.
+						    The Oracle option above is not offered, because
+						    there is no model to filter on. Hiding it alone
+						    reads as "the screen is broken" rather than "this
+						    server has no oracle model", so it is stated. */}
+						{!canUseOracle && (
+							<p className="text-xs text-[hsl(var(--muted-foreground))]">
+								{t(
+									"launchStrategyModal.oracleUnavailable",
+									"Oracle filter unavailable: this server has no oracle model deployed.",
+								)}
+							</p>
+						)}
+
 						{/* ORACLE SPECIFIC */}
 						{dynamicMode === "DYNAMIC_ORACLE" && canUseOracle && (
 							<>
@@ -246,9 +343,18 @@ const LaunchStrategyModal: React.FC<LaunchStrategyModalProps> = ({
 									</label>
 									<select
 										className="w-full p-3 bg-[hsl(var(--secondary))] border border-[hsl(var(--border))] rounded-lg text-base text-[hsl(var(--foreground))] outline-none"
-										value={oracleRegime}
+										value={oracleRegime ?? ""}
 										onChange={(e) => setOracleRegime(e.target.value)}
 									>
+										{/* No regime is preselected: a preselected
+										    regime would claim a measurement that was
+										    never made. The customer picks one. */}
+										<option value="">
+											{t(
+												"launchStrategyModal.oracleRegimeUnset",
+												"-- select a regime --",
+											)}
+										</option>
 										<option value="0">
 											{t("launchStrategyModal.oracleRegimeParanoiaFull")}
 										</option>
@@ -269,14 +375,14 @@ const LaunchStrategyModal: React.FC<LaunchStrategyModalProps> = ({
 											)}
 										</label>
 										<span className="text-xs text-[hsl(var(--muted-foreground))]">
-											{oracleConfidence}%
+											{shownConfidence ?? 0}%
 										</span>
 									</div>
 									<input
 										type="range"
 										min="0"
 										max="100"
-										value={oracleConfidence}
+										value={shownConfidence ?? 0}
 										onChange={(e) =>
 											setOracleConfidence(parseInt(e.target.value, 10))
 										}

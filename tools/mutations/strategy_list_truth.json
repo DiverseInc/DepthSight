@@ -1,5 +1,5 @@
 {
-  "pytest_target": "tests/test_strategy_list_tells_the_truth.py",
+  "pytest_target": "tests/test_strategy_list_tells_the_truth.py tests/test_pwa_oracle_honesty.py",
   "timeout_s": 900,
   "mutations": [
     {
