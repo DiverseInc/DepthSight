@@ -172,10 +172,24 @@ async def test_every_dynamic_mode_is_refused_with_503_when_disabled(
         f"exact failure this guard exists to prevent."
     )
 
-    detail = response.json().get("error") or response.json().get("detail") or ""
+    # The explanation lives in "detail", not in "error".
+    #
+    # The 5xx body shape is decided in api/depthsight_api.py ->
+    # http_exception_handler_custom: "error" is the HTTP reason phrase
+    # ("Service Unavailable") and "detail" is the message. Reading "error"
+    # first -- as this test did -- picked up the reason phrase, which never
+    # contains the explanation, so the assertion below could never hold.
+    #
+    # Reading "detail" first also makes the assertion STRONGER: a masked
+    # 5xx body says "An unexpected error occurred. Quote the reference id
+    # when you contact support.", which does not contain "not available"
+    # either. So this test now fails if the refusal stops explaining
+    # itself, not only if it stops refusing.
+    body = response.json()
+    detail = body.get("detail") or body.get("error") or ""
     assert isinstance(detail, str) and detail.strip(), (
         "The refusal must carry a plain explanation, not an empty body. "
-        f"Got: {response.json()!r}"
+        f"Got: {body!r}"
     )
     assert "not available" in detail.lower(), (
         f"The 503 must explain itself in plain words. Got: {detail!r}"
