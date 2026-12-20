@@ -138,6 +138,23 @@ class LoginResponse(BaseModel):
 
 class GoogleLoginRequest(BaseModel):
     token: str
+    # The one-time value the client generated for THIS sign-in attempt. The
+    # server consumes it exactly once, so one redirect cannot mint two
+    # sessions -- not by a remount, not by a reload, and not by a second tab
+    # that received the same redirect.
+    #
+    # It is optional so a client that does not have one (the PWA popup flow)
+    # keeps working; that client is still protected, because the credential
+    # itself is consumed by its digest.
+    #
+    # The bound is the width of the column that stores it: the consumed value
+    # is "nonce:" + this value, written into a varchar(160) column
+    # (api/models.py, GoogleSignInAttempt.value). "nonce:" is 6 characters,
+    # so 154 is what is left. A longer value was accepted by the schema and
+    # then refused by the DATABASE -- on PostgreSQL that is a DataError, not
+    # the IntegrityError the endpoint catches, so the customer got a 500
+    # instead of a clean refusal. The client generates 32 hex characters.
+    signin_nonce: Optional[str] = Field(default=None, max_length=154)
 
 
 class TokenData(BaseModel):
@@ -1327,6 +1344,15 @@ class PortfolioBacktestKPIs(
     total_slippage_usd: float
     avg_slippage_per_active_trade_usd: float
     avg_total_slippage_pct: float
+    # THE DISCLOSURE OF THE WINDOW THE NUMBERS WERE COMPUTED OVER: where
+    # the candles came from, and whether the window they cover is the
+    # window that was asked for.  A model that does not declare a field
+    # DROPS it, so without this the disclosure was computed by the
+    # backtester and then thrown away here -- and a portfolio backtest
+    # over a shorter window read like a backtest of the window that was
+    # asked for.  The single-strategy result carries the same disclosure
+    # in the same place, inside the KPI payload.
+    data_window: Optional[List[Dict[str, Any]]] = None
 
 
 class PortfolioBacktestSliceDetail(BaseModel):  # Renamed to avoid conflict
@@ -1903,7 +1929,7 @@ class TradingViewWebhookInfo(BaseModel):
 
 class AIChatRequest(BaseModel):
     text_prompt: str
-    session_id: str
+    session_id: str = Field(..., min_length=1, max_length=36, description="AI Co-Pilot chat session id.")
     backtest_id: Optional[str] = None
     history: Optional[List[Dict[str, str]]] = None
     strategy_json: Optional[Dict[str, Any]] = None
@@ -1936,7 +1962,7 @@ class AIChatMessageBase(BaseModel):
 
 
 class AIChatMessageCreate(AIChatMessageBase):
-    session_id: str
+    session_id: str = Field(..., min_length=1, max_length=36, description="AI chat message session id.")
 
 
 class AIChatMessage(AIChatMessageBase):
@@ -1949,7 +1975,7 @@ class AIChatMessage(AIChatMessageBase):
 
 
 class AIChatInitSessionRequest(BaseModel):
-    session_id: str
+    session_id: str = Field(..., min_length=1, max_length=36, description="AI chat session id to initialize.")
     initial_message: str
 
 
@@ -2842,6 +2868,13 @@ class ComponentStatus(BaseModel):
 class SystemStatus(BaseModel):
     status: str = Field(..., json_schema_extra={"example": "ok"})
     version: str = Field(..., json_schema_extra={"example": "1.0.0"})
+    # The exact commit this deployment was built from, recorded by the deploy
+    # script. It makes the AGPL-3.0 section 13 Corresponding Source of the
+    # RUNNING version locatable from a public URL, with no human in the loop.
+    commit: Optional[str] = Field(
+        default=None,
+        json_schema_extra={"example": "a660767664d8950f4123d9ee53d2ddbbaafcbbc5"},
+    )
     timestamp_utc: datetime = Field(
         ..., json_schema_extra={"example": "2024-06-14T12:00:00Z"}
     )
@@ -2849,10 +2882,113 @@ class SystemStatus(BaseModel):
 
 
 class SystemMetrics(BaseModel):
-    average_response_time_ms: float
-    uptime_30_days_percent: float
-    total_requests_24h: int
-    error_rate_24h: float
+    """Platform metrics, as measured -- or explicitly not measured.
+
+    Every field is Optional and is None when the platform could not measure
+    it. None means "not collected": it never means zero, and it is never
+    replaced by a placeholder, a default or an estimate. A console that
+    reports a reading it never took is stating something false about the
+    production system.
+
+    `metric_status` names the state of each metric, keyed by field name:
+    "measured" when the value is a real measurement, "not_collected" when
+    the platform does not collect that metric at all. A null with no
+    status is indistinguishable from a broken client.
+    """
+
+    average_response_time_ms: Optional[float] = Field(
+        None,
+        description=(
+            "Mean time the API took to answer the requests it handled in the "
+            "last 24 hours. Null when the platform does not collect it."
+        ),
+    )
+    uptime_30_days_percent: Optional[float] = Field(
+        None,
+        description=(
+            "Share of the last 30 days in which the API was demonstrably up. "
+            "Null when the platform does not collect it."
+        ),
+    )
+    total_requests_24h: Optional[int] = Field(
+        None,
+        description=(
+            "Requests the API handled in the last 24 hours. Null when the "
+            "platform does not collect it."
+        ),
+    )
+    error_rate_24h: Optional[float] = Field(
+        None,
+        description=(
+            "Percentage of those responses that failed. Null when the "
+            "platform does not collect it."
+        ),
+    )
+    metric_status: Dict[str, str] = Field(
+        description=(
+            "State of each metric, keyed by field name: 'measured' when the "
+            "value is a real measurement, 'not_collected' when the platform "
+            "does not collect that metric. Required, not defaulted: a "
+            "response that omits it cannot say which metrics were never "
+            "collected, and an empty map would leave a null metric "
+            "ambiguous."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def metric_status_must_agree_with_the_values(self):
+        """A metric may not be described as measured when it was not.
+
+        The console decides what to show from the VALUE: a null renders as
+        "Not measured", a number renders as a reading. The status map is the
+        API's own account of the same metric, and the two must not tell the
+        operator different stories. A map that says "measured" beside a null
+        value would claim a measurement that never happened, and a number
+        beside "not_collected" would publish a reading the platform says it
+        never took.
+
+        The endpoint builds the values and the map together, so this never
+        fires in normal operation. It is here so that a future endpoint which
+        forgets one of the two fails loudly, at the schema boundary, instead
+        of shipping a response that quietly mislabels a metric.
+        """
+        values = {
+            "average_response_time_ms": self.average_response_time_ms,
+            "uptime_30_days_percent": self.uptime_30_days_percent,
+            "total_requests_24h": self.total_requests_24h,
+            "error_rate_24h": self.error_rate_24h,
+        }
+        missing = [key for key in values if key not in self.metric_status]
+        if missing:
+            raise ValueError(
+                f"metric_status does not describe {missing}: a null with no "
+                f"status is indistinguishable from a broken client"
+            )
+        unknown = [key for key in self.metric_status if key not in values]
+        if unknown:
+            raise ValueError(
+                f"metric_status names {unknown}, which is not one of the "
+                f"metrics this response carries: a status may only describe "
+                f"a metric that is actually there"
+            )
+        for key, value in values.items():
+            status = self.metric_status[key]
+            if status not in ("measured", "not_collected"):
+                raise ValueError(
+                    f"{key} has an unknown metric_status {status!r}: expected "
+                    f"'measured' or 'not_collected'"
+                )
+            if value is None:
+                if status == "measured":
+                    raise ValueError(
+                        f"{key} is null but its metric_status says it was measured"
+                    )
+            elif status != "measured":
+                raise ValueError(
+                    f"{key} has a value but its metric_status is {status!r}: "
+                    f"a value may only be published as 'measured'"
+                )
+        return self
 
 
 # FIX 2026-09-20: candle-flow health endpoint schemas.

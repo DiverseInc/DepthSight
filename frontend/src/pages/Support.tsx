@@ -81,25 +81,26 @@ const SupportPage = () => {
 	const [replyImage, setReplyImage] = React.useState<string | null>(null);
 	const replyFileRef = React.useRef<HTMLInputElement>(null);
 	const [lastReadMap, setLastReadMap] = React.useState<Record<string, string>>(
-		{},
-	);
-
-	React.useEffect(() => {
-		const stored = localStorage.getItem("depthsight_user_last_read");
-		if (stored) {
+		() => {
+			const stored = localStorage.getItem("depthsight_user_last_read");
+			if (!stored) return {};
 			try {
-				setLastReadMap(JSON.parse(stored));
+				return JSON.parse(stored) as Record<string, string>;
 			} catch {
-				void 0;
+				return {};
 			}
-		}
-	}, []);
+		},
+	);
 
 	const { data: messages } = useTicketMessages(selectedTicketId || "");
 	const sendMessage = useSendTicketMessage();
 
+	// Mark the opened ticket as read. The guard keeps this to the moment the
+	// selection actually changes, which is what the previous effect did.
+	const lastReadTicketRef = React.useRef<string | null>(null);
 	React.useEffect(() => {
-		if (selectedTicketId) {
+		if (selectedTicketId && lastReadTicketRef.current !== selectedTicketId) {
+			lastReadTicketRef.current = selectedTicketId;
 			setLastReadMap((prev) => {
 				const updated = {
 					...prev,

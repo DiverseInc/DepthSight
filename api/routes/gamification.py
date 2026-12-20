@@ -1,4 +1,5 @@
 import logging
+import uuid
 from typing import List
 from fastapi import APIRouter, Depends, status, Query
 from fastapi.responses import JSONResponse
@@ -81,8 +82,13 @@ async def get_user_achievements(user_id: int, db: AsyncSession = Depends(get_db)
 
 
 async def general_exception_handler_custom(request, exc: Exception):
-    print(f"Unhandled exception: {exc}")
+    error_id = uuid.uuid4().hex
+    logger.exception("Unhandled exception (error_id=%s) on %s %s: %s", error_id, request.method, request.url.path, exc)
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        content={"error": "Internal Server Error", "detail": str(exc)},
+        content={
+            "error": "Internal Server Error",
+            "detail": "An unexpected error occurred. Quote the reference id when you contact support.",
+            "error_id": error_id,
+        },
     )

@@ -161,9 +161,16 @@ const StrategyEditorPage = () => {
 
 	const [openPaletteGroups, setOpenPaletteGroups] = useState(PALETTE_GROUPS);
 
-	useEffect(() => {
+	// The onboarding flow owns the palette while it runs. React's documented
+	// "adjust state when an input changes" pattern: the groups follow the
+	// onboarding state, exactly as the previous effect did.
+	const [syncedOnboardingActive, setSyncedOnboardingActive] = useState<
+		boolean | null
+	>(null);
+	if (syncedOnboardingActive !== isOnboardingActive) {
+		setSyncedOnboardingActive(isOnboardingActive);
 		setOpenPaletteGroups(isOnboardingActive ? [] : PALETTE_GROUPS);
-	}, [isOnboardingActive]);
+	}
 
 	const { data: fetchedStrategy, isLoading: isLoadingStrategy } =
 		useGetStrategy(id || null);

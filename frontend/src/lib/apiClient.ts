@@ -144,6 +144,13 @@ export const apiClient = async <T>(
 		if (typeof message !== "string") {
 			message = JSON.stringify(message);
 		}
+		// 5xx responses carry a generated `error_id` the user can quote to
+		// support. Append it only when the parsed body actually has one, so
+		// 4xx/422/network failures keep their existing message unchanged.
+		const errorId = errorBody.error_id;
+		if (typeof errorId === "string" && errorId.trim() !== "") {
+			message = `${message}\n\nReference: ${errorId.trim()}`;
+		}
 		throw new Error(message);
 	}
 	if (response.status === 204) {

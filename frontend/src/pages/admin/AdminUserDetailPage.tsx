@@ -56,8 +56,12 @@ const AdminUserDetailPage: React.FC = () => {
 	const [selectedBonus, setSelectedBonus] = useState("");
 	const [bonusQuantity, setBonusQuantity] = useState(1);
 
+	// Sync the loaded user into the edit form once the fetch actually
+	// delivers, so a re-render never overwrites an in-progress edit.
+	const syncedUserRef = React.useRef(userDetails);
 	React.useEffect(() => {
-		if (userDetails?.user) {
+		if (userDetails?.user && syncedUserRef.current !== userDetails) {
+			syncedUserRef.current = userDetails;
 			setEditData({
 				plan: userDetails.user.plan,
 				isActive: userDetails.user.isActive,

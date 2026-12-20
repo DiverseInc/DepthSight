@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from .. import models, schemas
 from ..auth import get_current_user
+from ..errors import PublicDetailHTTPException, REASON_NOTIFICATIONS_NOT_CONFIGURED
 from ..redis_client import get_redis_client
 
 
@@ -26,9 +27,9 @@ async def get_vapid_public_key():
     vapid_public_key = os.getenv("VAPID_PUBLIC_KEY")
     if not vapid_public_key:
         logger.error("VAPID_PUBLIC_KEY is not set in environment variables.")
-        raise HTTPException(
+        raise PublicDetailHTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Notification service is not configured.",
+            detail=REASON_NOTIFICATIONS_NOT_CONFIGURED,
         )
     return {"public_key": vapid_public_key}
 

@@ -115,4 +115,12 @@ async def test_breed_strategies_rejects_unknown_mode(
     )
 
     assert response.status_code == 500
-    assert "Unknown breeding mode" in response.json()["error"]
+    # Every 5xx body is sanitized centrally: the client gets a generic message
+    # plus a reference id, and the raw detail stays in the server log.
+    body = response.json()
+    assert body["error"] == "Internal Server Error"
+    assert body["detail"] == (
+        "An unexpected error occurred. Quote the reference id when you contact support."
+    )
+    assert body.get("error_id"), f"the 500 must carry a reference id. Got: {body!r}"
+    assert "Unknown breeding mode" not in response.text

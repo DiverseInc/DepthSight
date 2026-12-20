@@ -312,13 +312,38 @@ async def get_system_metrics(
     """
     Get system-wide performance and health metrics.
     Admin only.
+
+    Every number this endpoint used to return was a literal placeholder --
+    22.0 ms, 99.98%, 1,234,567 requests and 0.02% -- published under a
+    "TODO: Replace with real metric gathering logic" comment. An operator
+    console that shows those as measurements is making a false statement
+    about the production system, and 1,234,567 requests in a day is the
+    giveaway that it is not a reading of anything.
+
+    The platform collects NONE of these four metrics today: there is no
+    request counter, no response-time recorder, no error counter and no
+    uptime history anywhere in this service. So each metric is published as
+    null with its state named in `metric_status` ("not_collected"), which
+    means "the platform does not know" -- never zero, and never a
+    placeholder.
+
+    A plausible-looking substitute would be worse than nothing here:
+    Redis' own uptime is not the API's uptime, and Redis' command count is
+    not the API's request count. Publishing either would be inventing a
+    measurement. Collecting these properly needs a measurement pipeline,
+    which this endpoint must not fake while waiting for one.
     """
-    # TODO: Replace with real metric gathering logic
     return {
-        "average_response_time_ms": 22.0,
-        "uptime_30_days_percent": 99.98,
-        "total_requests_24h": 1234567,
-        "error_rate_24h": 0.02,
+        "average_response_time_ms": None,
+        "uptime_30_days_percent": None,
+        "total_requests_24h": None,
+        "error_rate_24h": None,
+        "metric_status": {
+            "average_response_time_ms": "not_collected",
+            "uptime_30_days_percent": "not_collected",
+            "total_requests_24h": "not_collected",
+            "error_rate_24h": "not_collected",
+        },
     }
 
 

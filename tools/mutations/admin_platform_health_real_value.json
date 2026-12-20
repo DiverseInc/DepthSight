@@ -1,0 +1,55 @@
+{
+  "description": "The admin platform-health endpoint must never publish a fabricated metric. Each mutant below breaks the product in a way the tests must catch: the placeholder comes back, a plausible-looking substitute is invented, an unavailable metric is dressed up as a zero, the 'not collected' status is dropped or lies, or the schema goes back to demanding a number.",
+  "pytest_target": "tests/test_admin_platform_health_metrics.py",
+  "timeout_s": 900,
+  "mutations": [
+    {
+      "label": "A: the placeholder request count comes back (1,234,567)",
+      "file": "api/routes/admin.py",
+      "needle": "    return {\n        \"average_response_time_ms\": None,\n        \"uptime_30_days_percent\": None,\n        \"total_requests_24h\": None,\n        \"error_rate_24h\": None,",
+      "replace": "    return {\n        \"average_response_time_ms\": None,\n        \"uptime_30_days_percent\": None,\n        \"total_requests_24h\": 1234567,\n        \"error_rate_24h\": None,"
+    },
+    {
+      "label": "B: the placeholder uptime comes back (99.98%)",
+      "file": "api/routes/admin.py",
+      "needle": "        \"uptime_30_days_percent\": None,\n",
+      "replace": "        \"uptime_30_days_percent\": 99.98,\n"
+    },
+    {
+      "label": "C: an unavailable metric is dressed up as zero",
+      "file": "api/routes/admin.py",
+      "needle": "        \"error_rate_24h\": None,\n",
+      "replace": "        \"error_rate_24h\": 0,\n"
+    },
+    {
+      "label": "D: a plausible-looking substitute is invented for a metric nobody measured",
+      "file": "api/routes/admin.py",
+      "needle": "        \"average_response_time_ms\": None,\n",
+      "replace": "        \"average_response_time_ms\": 12.5,\n"
+    },
+    {
+      "label": "E: the status map claims a measurement that was never made",
+      "file": "api/routes/admin.py",
+      "needle": "            \"total_requests_24h\": \"not_collected\",\n",
+      "replace": "            \"total_requests_24h\": \"measured\",\n"
+    },
+    {
+      "label": "F: the status map is dropped, so an unknown metric looks like any other",
+      "file": "api/routes/admin.py",
+      "needle": "        \"metric_status\": {\n            \"average_response_time_ms\": \"not_collected\",\n            \"uptime_30_days_percent\": \"not_collected\",\n            \"total_requests_24h\": \"not_collected\",\n            \"error_rate_24h\": \"not_collected\",\n        },\n",
+      "replace": ""
+    },
+    {
+      "label": "G: the placeholder comes back under a new name",
+      "file": "api/routes/admin.py",
+      "needle": "    return {\n        \"average_response_time_ms\": None,\n",
+      "replace": "    return {\n        \"requests_24h\": 1234567,\n        \"average_response_time_ms\": None,\n"
+    },
+    {
+      "label": "H: the schema goes back to demanding a number, so a null can no longer be published",
+      "file": "api/schemas.py",
+      "needle": "    average_response_time_ms: Optional[float] = Field(\n        None,\n",
+      "replace": "    average_response_time_ms: float = Field(\n        None,\n"
+    }
+  ]
+}

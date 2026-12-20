@@ -1,6 +1,6 @@
 import { Check, Copy, Loader2 } from "lucide-react";
 import type React from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import {
@@ -51,8 +51,12 @@ export const ShareBacktestDialog: React.FC<ShareBacktestDialogProps> = ({
 		useBacktestRun(runId);
 	const { mutate: shareBacktest, isPending } = useShareBacktest();
 
+	// Sync the fetched run and the signed-in user into the form fields once
+	// each source actually changes, so a re-render never overwrites an edit.
+	const syncedRunRef = useRef(backtestRun);
 	useEffect(() => {
-		if (backtestRun) {
+		if (backtestRun && syncedRunRef.current !== backtestRun) {
+			syncedRunRef.current = backtestRun;
 			const params = backtestRun.parameters_json as Record<string, unknown>;
 			const config = params?.config as Record<string, unknown>;
 			const displayName =
@@ -65,8 +69,10 @@ export const ShareBacktestDialog: React.FC<ShareBacktestDialogProps> = ({
 		}
 	}, [backtestRun]);
 
+	const syncedUserRef = useRef(user);
 	useEffect(() => {
-		if (user) {
+		if (user && syncedUserRef.current !== user) {
+			syncedUserRef.current = user;
 			setAuthorName(user.username || "");
 		}
 	}, [user]);

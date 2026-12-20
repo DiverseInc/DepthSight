@@ -150,6 +150,13 @@ export type PortfolioBacktestFormValues = z.infer<
 	ReturnType<typeof createSchemas>["portfolioBacktestSchema"]
 >;
 
+// The form is typed with the schema's INPUT shape: `initial_balance` is
+// preprocessed from the string the number input yields, so the field values
+// are unknown until the schema has parsed them.
+export type PortfolioBacktestFormInput = z.input<
+	ReturnType<typeof createSchemas>["portfolioBacktestSchema"]
+>;
+
 // --- UPDATING DATES IN defaultValues ---
 
 // Calculate dates once
@@ -225,7 +232,11 @@ export const LaunchTaskForm: React.FC = () => {
 		},
 	});
 
-	const portfolioBacktestForm = useForm<PortfolioBacktestFormValues>({
+	const portfolioBacktestForm = useForm<
+		PortfolioBacktestFormInput,
+		unknown,
+		PortfolioBacktestFormValues
+	>({
 		resolver: zodResolver(portfolioBacktestSchema),
 		defaultValues: defaultPortfolioBacktestValues(),
 	});
@@ -264,7 +275,7 @@ export const LaunchTaskForm: React.FC = () => {
 				setSeedStrategy(strategy);
 				optimizationForm.setValue(
 					"strategy_name",
-					strategy.name || "VisualStrategy",
+					(strategy.name as string) || "VisualStrategy",
 				);
 
 				// Prefill fields from location.state if redirected from backtest viewer
@@ -695,7 +706,15 @@ export const LaunchTaskForm: React.FC = () => {
 												{t("launchForm.initialBalanceLabel")}
 											</FormLabel>
 											<FormControl>
-												<Input type="number" {...field} />
+												{/* The number input yields a string; the schema
+								    preprocesses it into a number. */}
+												<Input
+													type="number"
+													{...field}
+													value={
+														field.value as string | number | undefined
+													}
+												/>
 											</FormControl>
 											<FormMessage />
 										</FormItem>

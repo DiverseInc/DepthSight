@@ -1,6 +1,6 @@
 import type React from "react";
 import { useEffect, useRef, useState, useCallback } from "react";
-import { Play, Square, Terminal as TerminalIcon, CheckCircle, AlertTriangle, ArrowRight, Activity, TrendingUp, Image as ImageIcon, X } from "lucide-react";
+import { Play, Square, Terminal as TerminalIcon, ArrowRight, Activity, Image as ImageIcon, X } from "lucide-react";
 import type { StrategyConfig } from "../../types";
 import ReactMarkdown from "react-markdown";
 
@@ -8,6 +8,36 @@ const MAX_IMAGE_DIMENSION = 1000;
 const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 type SelectedImage = { base64: string; type: string };
+
+/**
+ * KPI summary the autopilot reports for the strategy it settled on.
+ * `pnl` and `win_rate` are percentages, `max_dd` a positive drawdown percentage.
+ */
+interface AutopilotKpis {
+	pnl?: number;
+	win_rate?: number;
+	max_dd?: number;
+}
+
+/** Message the client sends over the WebSocket to start an autopilot run. */
+interface AutopilotRunPayload {
+	action: "autopilot_run";
+	prompt: string;
+	max_iterations: number | string;
+	image_base64?: string;
+	image_mime_type?: string;
+}
+
+/**
+ * Props react-markdown hands to a custom element renderer. `node` is the
+ * markdown AST node and must never reach the DOM, so only the content and
+ * the link target are forwarded.
+ */
+interface MarkdownElementProps {
+	children?: React.ReactNode;
+	href?: string;
+	title?: string;
+}
 
 const getImageSrc = (base64: string, mimeType = "image/jpeg") =>
 	base64.startsWith("data:") ? base64 : `data:${mimeType};base64,${base64}`;
@@ -78,7 +108,7 @@ export const AutopilotTerminal: React.FC<AutopilotTerminalProps> = ({
 		try {
 			const saved = localStorage.getItem("autopilot_logs");
 			return saved ? JSON.parse(saved) : [];
-		} catch (e) {
+		} catch {
 			return [];
 		}
 	});
@@ -86,25 +116,27 @@ export const AutopilotTerminal: React.FC<AutopilotTerminalProps> = ({
 		try {
 			const saved = localStorage.getItem("autopilot_results");
 			return saved ? JSON.parse(saved) : [];
-		} catch (e) {
+		} catch {
 			return [];
 		}
 	});
 	const [currentStatus, setCurrentStatus] = useState<string>("idle");
-	const [currentIteration, setCurrentIteration] = useState(0);
-	const [finalStrategy, setFinalStrategy] = useState<Partial<StrategyConfig> | null>(() => {
+	const [, setCurrentIteration] = useState(0);
+	// The autopilot stream sends the raw strategy JSON, which carries a top-level
+	// strategy_name that the saved StrategyConfig wrapper does not have.
+	const [finalStrategy, setFinalStrategy] = useState<(Partial<StrategyConfig> & { strategy_name?: string }) | null>(() => {
 		try {
 			const saved = localStorage.getItem("autopilot_final_strategy");
 			return saved ? JSON.parse(saved) : null;
-		} catch (e) {
+		} catch {
 			return null;
 		}
 	});
-	const [finalKpis, setFinalKpis] = useState<any | null>(() => {
+	const [finalKpis, setFinalKpis] = useState<AutopilotKpis | null>(() => {
 		try {
 			const saved = localStorage.getItem("autopilot_final_kpis");
 			return saved ? JSON.parse(saved) : null;
-		} catch (e) {
+		} catch {
 			return null;
 		}
 	});
@@ -237,7 +269,7 @@ export const AutopilotTerminal: React.FC<AutopilotTerminalProps> = ({
 			if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
 				try {
 					accessToken = JSON.parse(trimmed).access_token || trimmed;
-				} catch (e) {
+				} catch {
 					accessToken = trimmed;
 				}
 			} else {
@@ -251,7 +283,7 @@ export const AutopilotTerminal: React.FC<AutopilotTerminalProps> = ({
 
 		ws.onopen = () => {
 			addLog("Link established. Triggering agent loop...", "success");
-			const payload: Record<string, any> = {
+			const payload: AutopilotRunPayload = {
 				action: "autopilot_run",
 				prompt: prompt,
 				max_iterations: maxIterations,
@@ -321,7 +353,7 @@ export const AutopilotTerminal: React.FC<AutopilotTerminalProps> = ({
 			}
 		};
 
-		ws.onerror = (err) => {
+		ws.onerror = () => {
 			addLog("Connection link error.", "error");
 			stopAutopilot(true);
 		};
@@ -481,15 +513,15 @@ export const AutopilotTerminal: React.FC<AutopilotTerminalProps> = ({
 								}`}>
 									<ReactMarkdown
 										components={{
-											p: ({ node, ...props }) => <span className="block mb-1 last:mb-0 whitespace-pre-wrap" {...props} />,
-											ul: ({ node, ...props }) => <ul className="list-disc pl-4 space-y-0.5" {...props} />,
-											ol: ({ node, ...props }) => <ol className="list-decimal pl-4 space-y-0.5" {...props} />,
-											li: ({ node, ...props }) => <li className="mb-0.5 whitespace-pre-wrap" {...props} />,
-											h1: ({ node, ...props }) => <h1 className="block text-sm font-bold text-white mt-1.5 mb-1 whitespace-pre-wrap" {...props} />,
-											h2: ({ node, ...props }) => <h2 className="block text-xs font-bold text-white mt-1 mb-1 whitespace-pre-wrap" {...props} />,
-											h3: ({ node, ...props }) => <h3 className="block text-xs font-semibold text-white mt-1 mb-0.5 whitespace-pre-wrap" {...props} />,
-											strong: ({ node, ...props }) => <strong className="font-bold text-white" {...props} />,
-											a: ({ node, ...props }) => <a className="text-primary hover:underline" target="_blank" rel="noopener noreferrer" {...props} />,
+											p: ({ children }: MarkdownElementProps) => <span className="block mb-1 last:mb-0 whitespace-pre-wrap">{children}</span>,
+											ul: ({ children }: MarkdownElementProps) => <ul className="list-disc pl-4 space-y-0.5">{children}</ul>,
+											ol: ({ children }: MarkdownElementProps) => <ol className="list-decimal pl-4 space-y-0.5">{children}</ol>,
+											li: ({ children }: MarkdownElementProps) => <li className="mb-0.5 whitespace-pre-wrap">{children}</li>,
+											h1: ({ children }: MarkdownElementProps) => <h1 className="block text-sm font-bold text-white mt-1.5 mb-1 whitespace-pre-wrap">{children}</h1>,
+											h2: ({ children }: MarkdownElementProps) => <h2 className="text-xs font-bold text-white mt-1 mb-1 whitespace-pre-wrap">{children}</h2>,
+											h3: ({ children }: MarkdownElementProps) => <h3 className="text-xs font-semibold text-white mt-1 mb-0.5 whitespace-pre-wrap">{children}</h3>,
+											strong: ({ children }: MarkdownElementProps) => <strong className="font-bold text-white">{children}</strong>,
+											a: ({ children, href, title }: MarkdownElementProps) => <a className="text-primary hover:underline" target="_blank" rel="noopener noreferrer" href={href} title={title}>{children}</a>,
 										}}
 									>
 										{log.message}

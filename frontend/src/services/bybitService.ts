@@ -80,10 +80,26 @@ export async function fetchBybitKlines(
 	return [];
 }
 
-export async function fetchBybitSymbolInfo(symbol: string): Promise<any> {
+export interface BybitPriceFilter {
+	tickSize?: string;
+}
+
+export interface BybitSymbolInfo {
+	priceFilter?: BybitPriceFilter;
+}
+
+export interface BybitExchangeInfo {
+	result?: {
+		list?: BybitSymbolInfo[];
+	};
+}
+
+export async function fetchBybitSymbolInfo(
+	symbol: string,
+): Promise<BybitExchangeInfo | null> {
 	try {
 		const cleanSymbol = symbol.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
-		const response = await apiClient<any>(
+		const response = await apiClient<BybitExchangeInfo>(
 			`/proxy/bybit/exchange-info?symbol=${cleanSymbol}`,
 		);
 		return response;

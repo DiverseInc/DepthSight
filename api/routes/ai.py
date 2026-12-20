@@ -1,9 +1,9 @@
 import json
 import logging
-from typing import Callable, List, Optional
+from typing import Annotated, Callable, List, Optional
 
 import redis.asyncio as redis
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import ai_assistant, crud, models, schemas
@@ -75,7 +75,7 @@ def create_ai_routers(
         response_model=schemas.ApiResponseData[List[schemas.AIChatMessage]],
     )
     async def get_chat_history(
-        session_id: str,
+        session_id: Annotated[str, Path(min_length=1, max_length=36, description="Chat session id.")],
         current_user: models.User = Depends(get_current_user),
         db: AsyncSession = Depends(get_db),
     ):
@@ -122,7 +122,7 @@ def create_ai_routers(
         "/memories/{memory_id}", status_code=status.HTTP_204_NO_CONTENT
     )
     async def delete_agent_memory(
-        memory_id: str,
+        memory_id: Annotated[str, Path(min_length=1, max_length=36, description="Agent memory id.")],
         current_user: models.User = Depends(get_current_user),
         db: AsyncSession = Depends(get_db),
     ):
@@ -152,7 +152,7 @@ def create_ai_routers(
         "/chat/history/{session_id}", status_code=status.HTTP_204_NO_CONTENT
     )
     async def delete_chat_history(
-        session_id: str,
+        session_id: Annotated[str, Path(min_length=1, max_length=36, description="Chat session id to delete.")],
         current_user: models.User = Depends(get_current_user),
         db: AsyncSession = Depends(get_db),
     ):
@@ -249,21 +249,34 @@ def create_ai_routers(
             raise
         except Exception as e:
             logger.error(
-                "Error getting AI response for user %s: %s",
+                "Unexpected error getting AI response for user %s: %s",
                 current_user.id,
                 e,
                 exc_info=True,
             )
+            # The raw exception text must NOT go into the message row: that row
+            # is committed and then served back by GET /ai/chat/history/{id}
+            # and rendered in the Co-Pilot bubble. A SQLAlchemy error carries
+            # the SQL statement and its bound parameters -- the caller's own
+            # prompt -- so the detail stays in the log and the client gets a
+            # generic message. The raised detail is the RAW exception text on
+            # purpose: the central HTTPException handler in
+            # api/depthsight_api.py mints the single reference id and logs
+            # that raw detail under it, so the client body's id and the
+            # server log record carrying the raw error always match.
             error_message_data = schemas.AIChatMessageCreate(
                 session_id=request.session_id,
                 role="assistant",
-                content=f"Sorry, an error occurred: {e}",
+                content="Sorry, an error occurred. Please try again.",
             )
             await crud.create_chat_message(
                 db, user_id=current_user.id, message_data=error_message_data
             )
             await db.commit()
-            raise HTTPException(status_code=500, detail="Error processing AI request.")
+            raise HTTPException(
+                status_code=500,
+                detail=str(e),
+            )
 
         assistant_content = ai_response.text_response
         if request.mode == "generator" and ai_response.strategy_json:

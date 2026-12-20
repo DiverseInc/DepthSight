@@ -270,11 +270,11 @@ export const StrategyStyleWizard: React.FC<StrategyStyleWizardProps> = ({
                         </h3>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                             {questions[step].options.map((opt) => {
-                                const isSelected = currentAnswer === (opt as any).value;
+                                const isSelected = currentAnswer === opt.value;
                                 return (
                                     <button
-                                        key={(opt as any).value}
-                                        onClick={() => handleSelect((opt as any).value)}
+                                        key={opt.value}
+                                        onClick={() => handleSelect(opt.value)}
                                         className={cn(
                                             "text-left p-4 rounded-lg border transition-all",
                                             isSelected
@@ -283,10 +283,10 @@ export const StrategyStyleWizard: React.FC<StrategyStyleWizardProps> = ({
                                         )}
                                     >
                                         <div className="font-medium text-sm text-foreground">
-                                            {(opt as any).label}
+                                            {opt.label}
                                         </div>
                                         <div className="text-xs text-muted-foreground mt-1">
-                                            {(opt as any).description}
+                                            {opt.description}
                                         </div>
                                     </button>
                                 );
