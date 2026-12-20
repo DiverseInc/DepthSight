@@ -1,0 +1,43 @@
+{
+  "_comment": [
+    "Mutations that put the REPLAY EXEMPTION back into the DYNAMIC guard.",
+    "",
+    "The defect (owner decision, 2026-11-07): a rehydrate REPLAY of a DYNAMIC",
+    "strategy on a deployment whose screener feed cannot deliver a symbol was",
+    "EXEMPT from the refusal -- it started and was published as 'blocked'.",
+    "The strategies list is built from the bot's published payload, so the",
+    "strategy appeared in the client's list at all, and a strategy that appears",
+    "in the list invites the reading that it is live. The replay is now",
+    "REFUSED outright, so nothing claims to be running that is not.",
+    "",
+    "M1 restores the exemption: the refusal is skipped for a rehydrate, so the",
+    "    replayed strategy is started again. Killed by",
+    "    test_the_bot_refuses_to_replay_a_dynamic_strategy_when_the_feed_cannot_deliver.",
+    "M2 restores the OLD log wording ('REPLAYED ... It was NOT refused'), so the",
+    "    refusal is no longer announced as a refusal. Killed by the same test.",
+    "",
+    "Both needles are SINGLE-LINE strings and each occurs EXACTLY ONCE in",
+    "bot_module/controller.py (asserted before use); a needle that matched two",
+    "sites would make the mutation meaningless.",
+    "",
+    "Run with:  python tools/mutation_harness.py tools/mutations/dynamic_replay_refusal.json",
+    "NEVER run concurrently with a test run or tools/review_fanout.py -- both will",
+    "read a file that is mid-mutation and report on code that does not exist."
+  ],
+  "pytest_target": "tests/test_fork_screener_ws_config.py",
+  "timeout_s": 1800,
+  "mutations": [
+    {
+      "label": "M1: the DYNAMIC guard is skipped for a rehydrate, so the replayed strategy is started again",
+      "file": "bot_module/controller.py",
+      "needle": "if _dynamic_problem:",
+      "replace": "if _dynamic_problem and not is_rehydrate:"
+    },
+    {
+      "label": "M2: the refusal is no longer announced as a refusal",
+      "file": "bot_module/controller.py",
+      "needle": "REFUSED to REPLAY",
+      "replace": "REPLAYED a DYNAMIC-mode strategy that was NOT refused"
+    }
+  ]
+}

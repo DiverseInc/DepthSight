@@ -2508,27 +2508,46 @@ class TradingController:
                 getattr(config, "MAIN_APP_WS_URL", ""),
                 getattr(config, "MAIN_APP_WS_ENABLED", False),
             )
-            if _dynamic_problem and not is_rehydrate:
-                logger.critical(
-                    f"{log_prefix} REFUSED to start: this strategy is "
-                    "DYNAMIC-mode and this deployment's screener feed CANNOT "
-                    "DELIVER A SYMBOL. %s A DYNAMIC strategy started here would "
-                    "have zero symbols -- it would report 'running' and never "
-                    "trade. Fix the feed, or launch the strategy with "
-                    "explicit symbols (STATIC/FIXED).",
-                    _dynamic_problem,
-                )
-                return
             if _dynamic_problem:
-                logger.critical(
-                    f"{log_prefix} REPLAYED a DYNAMIC-mode strategy on a "
-                    "deployment whose screener feed CANNOT DELIVER A SYMBOL. "
-                    "%s It was NOT refused: it was already approved and was "
-                    "running before this restart, and refusing it would make "
-                    "the strategy vanish. It can pick NO new symbols until "
-                    "the feed works again. Fix the feed.",
-                    _dynamic_problem,
-                )
+                # A REHYDRATE REPLAY is refused TOO. That is a DELIBERATE
+                # change (owner decision, 2026-11-07).
+                #
+                # The replay used to be EXEMPT, because refusing it would make
+                # the user's running strategy VANISH after a restart. MEASURED
+                # 2026-11-07: the exemption was the wrong trade. The
+                # strategies list is built from the bot's PUBLISHED payload
+                # (api/routes/strategies.py:259-274), so a replayed strategy
+                # on a dead feed was published as "blocked" -- and a strategy
+                # that appears in the client's list at all invites the reading
+                # that it is live. Refusing it means the strategy is neither
+                # started nor published: nothing claims to be running that is
+                # not.
+                #
+                # Nothing that COULD trade is lost. The API's running set and
+                # its payload cache are untouched, so the strategy is replayed
+                # again on the next start, once the feed works.
+                if is_rehydrate:
+                    logger.critical(
+                        f"{log_prefix} REFUSED to REPLAY: this DYNAMIC-mode "
+                        "strategy was running before this restart, but it is "
+                        "NOT started, because this deployment's screener feed "
+                        "CANNOT DELIVER A SYMBOL. %s A DYNAMIC strategy on such "
+                        "a deployment can never trade. It stays in the API's "
+                        "running set and is replayed again on the next start, "
+                        "once the feed works. Fix the feed.",
+                        _dynamic_problem,
+                    )
+                else:
+                    logger.critical(
+                        f"{log_prefix} REFUSED to start: this strategy is "
+                        "DYNAMIC-mode and this deployment's screener feed CANNOT "
+                        "DELIVER A SYMBOL. %s A DYNAMIC strategy started here would "
+                        "have zero symbols -- it would report 'running' and never "
+                        "trade. Fix the feed, or launch the strategy with "
+                        "explicit symbols (STATIC/FIXED).",
+                        _dynamic_problem,
+                    )
+                return
 
         async with self.instances_lock:
             if config_id in self.running_strategy_instances:

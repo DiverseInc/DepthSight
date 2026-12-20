@@ -39,8 +39,11 @@ WHAT THIS FILE PINS
 * (g) a DYNAMIC start is REFUSED when the feed is switched OFF: there is then
       no symbol source at all, and there is no automatic fallback to the
       static list;
-* (h) a rehydrate REPLAY of an already-running DYNAMIC strategy is NOT
-      refused -- it must not vanish on restart -- but it is CRITICAL-logged.
+* (h) a rehydrate REPLAY of an already-running DYNAMIC strategy is REFUSED
+      too (owner decision, 2026-11-07): it is not started and not published, so
+      nothing claims to be running that is not. It is CRITICAL-logged, and it
+      stays in the API's running set, so it is replayed again on the next start
+      once the feed works.
 
 Every test drives the REAL production code: the real ``bot_module.config``
 module, the real ``DataConsumer.start``, the real API route, and the real
@@ -1414,16 +1417,25 @@ async def test_the_bot_refuses_a_dynamic_strategy_pointed_at_this_forks_own_sock
     )
 
 
-async def test_the_bot_still_replays_a_dynamic_strategy_when_the_feed_cannot_deliver(
+async def test_the_bot_refuses_to_replay_a_dynamic_strategy_when_the_feed_cannot_deliver(
     created_strategies, feed_env, caplog
 ):
-    """(h) A rehydrate REPLAY is exempt from the refusal -- but not silent.
+    """(h) A rehydrate REPLAY is refused too -- not started, not published.
 
-    The replayed strategy was already approved by the API and was running
-    before this restart, so refusing it would make the user's running
-    strategy VANISH after a restart -- a worse regression than a strategy
-    that cannot pick new symbols.  It is exempt, and it is CRITICAL-logged,
-    exactly like the replayed regime arming.
+    OWNER DECISION 2026-11-07: a replayed DYNAMIC strategy on a deployment
+    whose screener feed cannot deliver a symbol is REFUSED OUTRIGHT, rather
+    than started and published as "blocked".
+
+    This REVERSES the exemption this branch used to carry. The exemption was
+    measured to be the wrong trade: the strategies list is built from the
+    bot's published payload (api/routes/strategies.py:259-274), so the
+    strategy appeared in the client's list at all -- and a strategy that
+    appears in the list invites the reading that it is live. Refusing it
+    means nothing claims to be running that is not.
+
+    Nothing that COULD trade is lost. The API's running set and its payload
+    cache are untouched, so the strategy is replayed again on the next start,
+    once the feed works.
     """
     feed_env(source_mode="MAIN_APP", ws_enabled=False, ws_url="")
 
@@ -1435,13 +1447,14 @@ async def test_the_bot_still_replays_a_dynamic_strategy_when_the_feed_cannot_del
             _start_command(symbol_selection_mode="DYNAMIC", rehydrate=True),
         )
 
-    assert created_strategies == ["VisualBuilderStrategy"], (
-        "a replayed strategy must not vanish on restart. Got "
+    assert created_strategies == [], (
+        "a replayed DYNAMIC strategy must be REFUSED on a deployment whose "
+        "screener feed cannot deliver a symbol: it can never trade. Got "
         + repr(created_strategies)
     )
-    assert "REPLAYED" in caplog.text, (
-        "the replay must be LOUD: it is exempt from the refusal, so nothing "
-        "else would say that its feed cannot deliver. Log: " + caplog.text
+    assert "REFUSED to REPLAY" in caplog.text, (
+        "the refusal must be LOUD and must say that it is a replay. Log: "
+        + caplog.text
     )
 
 
