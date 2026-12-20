@@ -96,7 +96,7 @@ def _run_startup(tmp_path: Path, *, alembic_exit_code: int) -> subprocess.Comple
     env = dict(os.environ)
     env["PATH"] = f"{fake_bin}{os.pathsep}{env.get('PATH', '')}"
     return subprocess.run(
-        ["bash", str(STARTUP_SCRIPT), "sh", "-c", "echo APP_STARTED"],
+        ["bash", STARTUP_SCRIPT, "sh", "-c", "echo APP_STARTED"],
         env=env,
         capture_output=True,
         text=True,

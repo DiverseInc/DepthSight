@@ -528,6 +528,7 @@ def test_each_call_site_publishes_its_own_reason():
     assert reasons_by_function["start_strategy_instance"] == {
         "REASON_DYNAMIC_SELECTION_UNAVAILABLE",
         "REASON_REGIME_STOP_UNAVAILABLE",
+        "REASON_SCREENER_FEED_CANNOT_DELIVER_SYMBOL",
         "REASON_START_COMMAND_FAILED",
     }
     assert reasons_by_function["stop_strategy_instance"] == {

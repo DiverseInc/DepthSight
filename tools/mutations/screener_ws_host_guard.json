@@ -20,11 +20,18 @@
     "every DB-backed test, and the harness counts an error as a kill -- a false",
     "kill that would prove nothing about these mutants.",
     "",
+    "THE TARGET IS NOW THE WHOLE FILE, because main's observability rule",
+    "(tests/test_mutation_specs_must_be_observable_by_their_own_target.py,",
+    "test_every_specs_pytest_target_names_a_file_that_exists) requires every",
+    "token in pytest_target to be an existing FILE.  Widening it is safe: the",
+    "test database is SQLITE IN MEMORY (tests/conftest.py:1000), so no test in",
+    "the file needs Postgres, and the Postgres note above no longer applies.",
+    "",
     "Run with:  python tools/mutation_harness.py tools/mutations/screener_ws_host_guard.json",
     "NEVER run concurrently with a test run or tools/review_fanout.py -- both will",
     "read a file that is mid-mutation and report on code that does not exist."
   ],
-  "pytest_target": "tests/test_fork_screener_ws_config.py::test_the_shared_rule_refuses_a_websocket_url_with_no_host tests/test_fork_screener_ws_config.py::test_a_hostless_websocket_url_makes_the_feed_undeliverable",
+  "pytest_target": "tests/test_fork_screener_ws_config.py",
   "timeout_s": 1800,
   "mutations": [
     {

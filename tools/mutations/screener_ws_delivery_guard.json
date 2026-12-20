@@ -21,14 +21,32 @@
     "     the cause the moment the feed is switched on.",
     "",
     "Every mutant below must be KILLED by the tests named in pytest_target.",
-    "The target is a LIST OF TEST NODES, not the whole file, so a kill is",
-    "attributable to the mutant and not to some unrelated failure.",
+    "The target is the whole test file, because main's observability rule",
+    "(tests/test_mutation_specs_must_be_observable_by_their_own_target.py,",
+    "test_every_specs_pytest_target_names_a_file_that_exists) requires every",
+    "token in pytest_target to be an existing FILE: the node ids this spec",
+    "used to name are not files, and the gate refuses them.  Widening is",
+    "safe because the test database is SQLITE IN MEMORY",
+    "(tests/conftest.py:1000), so no test in the file needs Postgres.",
+    "",
+    "D8 AND D9 WERE RE-POINTED (2026-12-19).  The rehydrate EXEMPTION is",
+    "gone by DESIGN (owner decision, 2026-11-07): a DYNAMIC strategy on a",
+    "deployment whose feed cannot deliver a symbol is refused whether it is",
+    "a fresh start or a replay, so nothing claims to be running that is not.",
+    "The old D8 -- 'the rehydrate exemption is gone, so a RUNNING strategy",
+    "vanishes on restart' -- guarded a defect that no longer exists, and its",
+    "needle matched code that is no longer there, which would have made the",
+    "run SKIP instead of KILL.  D8 is now the OTHER POLARITY: only a REPLAY",
+    "is refused, so an ordinary DYNAMIC start on a dead feed slips through.",
+    "D9 is still 'the refusal never fires'.  Both are killed by the bot-side",
+    "refusal tests in the target.  The exemption itself is guarded by",
+    "tools/mutations/dynamic_replay_refusal.json (M1 puts it back).",
     "",
     "Run with:  python tools/mutation_harness.py tools/mutations/screener_ws_delivery_guard.json",
     "NEVER run concurrently with a test run or tools/review_fanout.py -- both will",
     "read a file that is mid-mutation and report on code that does not exist."
   ],
-  "pytest_target": "tests/test_fork_screener_ws_config.py::test_the_shared_rule_refuses_this_forks_own_frontend_socket tests/test_fork_screener_ws_config.py::test_the_shared_rule_accepts_an_operator_owned_publisher tests/test_fork_screener_ws_config.py::test_the_shared_rule_refuses_a_feed_that_is_switched_off tests/test_fork_screener_ws_config.py::test_the_shared_rule_refuses_an_unusable_url_even_when_the_feed_is_off tests/test_fork_screener_ws_config.py::test_the_regime_predicate_refuses_this_forks_own_frontend_socket tests/test_fork_screener_ws_config.py::test_the_regime_predicate_refuses_the_upstream tests/test_fork_screener_ws_config.py::test_the_regime_predicate_still_accepts_an_operator_owned_publisher tests/test_fork_screener_ws_config.py::test_the_bot_refuses_a_dynamic_strategy_when_the_feed_is_disabled tests/test_fork_screener_ws_config.py::test_the_bot_refuses_a_dynamic_strategy_pointed_at_this_forks_own_socket tests/test_fork_screener_ws_config.py::test_the_bot_still_replays_a_dynamic_strategy_when_the_feed_cannot_deliver",
+  "pytest_target": "tests/test_fork_screener_ws_config.py",
   "timeout_s": 1800,
   "mutations": [
     {
@@ -74,16 +92,16 @@
       "replace": "    if False:  # MUTANT: the upstream is accepted\n        return False\n"
     },
     {
-      "label": "D8: the rehydrate exemption is gone, so a RUNNING strategy vanishes on restart",
+      "label": "D8: only a REPLAY is refused, so an ordinary DYNAMIC start on a feed that cannot deliver a symbol is started anyway",
       "file": "bot_module/controller.py",
-      "needle": "            if _dynamic_problem and not is_rehydrate:\n",
-      "replace": "            if _dynamic_problem:  # MUTANT: the rehydrate exemption is gone\n"
+      "needle": "            if _dynamic_problem:\n",
+      "replace": "            if _dynamic_problem and is_rehydrate:  # MUTANT: only a replay is refused\n"
     },
     {
       "label": "D9: the refusal never fires, so a DYNAMIC strategy starts against a feed that cannot deliver a symbol",
       "file": "bot_module/controller.py",
-      "needle": "            if _dynamic_problem and not is_rehydrate:\n",
-      "replace": "            if False and _dynamic_problem:\n"
+      "needle": "            if _dynamic_problem:\n",
+      "replace": "            if False:  # MUTANT: the refusal never fires\n"
     }
   ]
 }

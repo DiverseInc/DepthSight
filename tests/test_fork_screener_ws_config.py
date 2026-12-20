@@ -820,7 +820,7 @@ async def test_an_empty_url_makes_the_feed_undeliverable_so_arming_the_stop_is_r
         f"Got {response.status_code}: {response.text}"
     )
     body = response.json()
-    assert "breakeven_on_regime_change" in body["error"], (
+    assert "breakeven_on_regime_change" in body["detail"], (
         f"the 503 must name the option it refused. Got: {body!r}"
     )
 
@@ -1006,6 +1006,64 @@ async def test_the_consumer_refuses_to_start_when_the_url_is_not_a_websocket_url
 # ---------------------------------------------------------------------------
 
 
+async def test_the_api_publishes_the_registered_reason_for_a_undeliverable_feed(
+    authenticated_client: AsyncClient,
+    db_session,
+    pro_user,
+    feed_env,
+    monkeypatch,
+):
+    """The deliberate 503 must PUBLISH its reason, not the generic mask.
+
+    `api/errors.py` masks EVERY 5xx body by default, so a deliberate
+    refusal has to opt in through `PublicDetailHTTPException` with a
+    REGISTERED reason. A raw `HTTPException` here would answer "Internal
+    Server Error" and tell the operator nothing.
+
+    This is the contract, end to end: the status is 503, the label names
+    the real condition ("Service Unavailable", not "Internal Server
+    Error"), the detail IS the registered reason, and there is no
+    reference id -- because for a deliberate condition the message IS the
+    answer.
+    """
+    from api.errors import PUBLISHABLE_5XX_DETAILS, REASON_SCREENER_FEED_CANNOT_DELIVER_SYMBOL
+
+    monkeypatch.setattr(bot_config, "SYMBOL_SELECTION_ALLOW_DYNAMIC", True)
+    feed_env(source_mode="MAIN_APP", ws_enabled=True, ws_url="")
+
+    cfg = await _make_config(
+        db_session,
+        user_id=pro_user.id,
+        name="dynamic-with-an-undeliverable-feed",
+        mode="DYNAMIC",
+        config_data={"strategy_name": "VisualBuilderStrategy", "params": {}},
+    )
+
+    response = await _launch(authenticated_client, cfg.id)
+
+    assert response.status_code == 503, (
+        f"a DYNAMIC strategy against an undeliverable feed must be refused. "
+        f"Got {response.status_code}: {response.text}"
+    )
+    body = response.json()
+    assert REASON_SCREENER_FEED_CANNOT_DELIVER_SYMBOL in PUBLISHABLE_5XX_DETAILS, (
+        "the reason this route publishes must be a REGISTERED reason, or it "
+        "could not be published at all."
+    )
+    assert body["detail"] == REASON_SCREENER_FEED_CANNOT_DELIVER_SYMBOL, (
+        "the published detail must be byte-identical to the registered "
+        f"reason. Got: {body!r}"
+    )
+    assert body["error"] == "Service Unavailable", (
+        "the label must not claim an internal error for a deliberate "
+        f"condition. Got: {body!r}"
+    )
+    assert "error_id" not in body, (
+        "a deliberate condition carries no reference id: the message IS the "
+        f"answer. Got: {body!r}"
+    )
+
+
 async def test_the_api_refuses_a_dynamic_strategy_when_the_url_is_missing(
     authenticated_client: AsyncClient,
     db_session,
@@ -1036,7 +1094,7 @@ async def test_the_api_refuses_a_dynamic_strategy_when_the_url_is_missing(
         f"and never trade. Got {response.status_code}: {response.text}"
     )
     body = response.json()
-    assert "MAIN_APP_WS_URL" in body["error"], (
+    assert "MAIN_APP_WS_URL" in body["detail"], (
         f"the 503 must name the missing env var. Got: {body!r}"
     )
 
@@ -1072,7 +1130,7 @@ async def test_the_api_refuses_a_dynamic_strategy_when_the_url_points_at_the_ups
         f"Got {response.status_code}: {response.text}"
     )
     body = response.json()
-    assert "depthsight.pro" in body["error"], (
+    assert "depthsight.pro" in body["detail"], (
         f"the 503 must name the offending upstream host. Got: {body!r}"
     )
 
@@ -1154,7 +1212,7 @@ async def test_the_api_refuses_a_dynamic_strategy_when_the_feed_is_disabled(
         f"static list. Got {response.status_code}: {response.text}"
     )
     body = response.json()
-    assert "MAIN_APP_WS_ENABLED" in body["error"], (
+    assert "MAIN_APP_WS_ENABLED" in body["detail"], (
         f"the 503 must name the switch that is off. Got: {body!r}"
     )
 
@@ -1193,7 +1251,7 @@ async def test_the_api_refuses_a_dynamic_strategy_pointed_at_this_forks_own_sock
         f"Got {response.status_code}: {response.text}"
     )
     body = response.json()
-    assert "frontend" in body["error"].lower(), (
+    assert "frontend" in body["detail"].lower(), (
         f"the 503 must name the bad state. Got: {body!r}"
     )
 
@@ -1231,7 +1289,7 @@ async def test_the_api_refuses_a_dynamic_strategy_with_the_feed_on_and_no_url(
         f"{response.text}"
     )
     body = response.json()
-    assert "MAIN_APP_WS_URL" in body["error"], (
+    assert "MAIN_APP_WS_URL" in body["detail"], (
         f"the 503 must name the env var. Got: {body!r}"
     )
 
@@ -1272,7 +1330,7 @@ async def test_the_api_refuses_a_dynamic_strategy_that_points_at_the_upstream_ev
         f"Got {response.status_code}: {response.text}"
     )
     body = response.json()
-    assert "depthsight.pro" in body["error"], (
+    assert "depthsight.pro" in body["detail"], (
         f"the 503 must name the offending upstream host. Got: {body!r}"
     )
 

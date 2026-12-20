@@ -15,6 +15,7 @@ from ..errors import (
     PublicDetailHTTPException,
     REASON_DYNAMIC_SELECTION_UNAVAILABLE,
     REASON_REGIME_STOP_UNAVAILABLE,
+    REASON_SCREENER_FEED_CANNOT_DELIVER_SYMBOL,
     REASON_START_COMMAND_FAILED,
     REASON_STOP_COMMAND_FAILED,
 )
@@ -813,13 +814,20 @@ async def start_strategy_instance(
             getattr(bot_config, "MAIN_APP_WS_ENABLED", False),
         )
         if _dynamic_problem:
-            raise HTTPException(
+            # The precise cause (WHICH of the four bad states this is) goes to
+            # the server log, where the operator reads it next to what the
+            # deployment is doing.  The CLIENT gets a REGISTERED reason: a
+            # published detail is a fixed, hand-written string, and
+            # api/errors.py refuses anything else at construction, so a
+            # runtime value can never reach a client.
+            logger.warning(
+                "Refusing a DYNAMIC strategy: this deployment's screener "
+                "feed cannot deliver a symbol. %s",
+                _dynamic_problem,
+            )
+            raise PublicDetailHTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=(
-                    "Dynamic symbol selection cannot work on this deployment. "
-                    + _dynamic_problem
-                    + " Choose an explicit symbol instead (STATIC/FIXED)."
-                ),
+                detail=REASON_SCREENER_FEED_CANNOT_DELIVER_SYMBOL,
             )
 
     # Refuse to ARM a regime-change stop that this deployment cannot deliver.

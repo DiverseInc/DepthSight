@@ -2495,12 +2495,17 @@ class TradingController:
         # and refuses with a 503. This Redis command channel is a second way
         # in, and it has to refuse too.
         #
-        # A REHYDRATE REPLAY is exempt, and deliberately so: the replayed
-        # strategy was already approved by the API and was running before
-        # this restart, so refusing it would make the user's running strategy
-        # VANISH after a restart -- a worse regression than a strategy that
-        # cannot pick NEW symbols. It is NOT refused silently: it is
-        # CRITICAL-logged, exactly like the replayed regime arming above.
+        # A REHYDRATE REPLAY is refused TOO, and deliberately so: the
+        # strategies list is built from the bot's PUBLISHED payload
+        # (api/routes/strategies.py:259-274), so a replayed strategy on a
+        # dead feed would otherwise appear in the client's list at all --
+        # and a strategy that appears in the list invites the reading that
+        # it is live. Refusing it means it is neither started nor
+        # published: nothing claims to be running that is not.
+        #
+        # Nothing that COULD trade is lost: the API's running set and its
+        # payload cache are untouched, so the strategy is replayed again on
+        # the next start, once the feed works.
         _sel_mode = _symbol_selection_mode_of(payload)
         if _sel_mode == "DYNAMIC":
             _dynamic_problem = screener_feed_misconfigured(
