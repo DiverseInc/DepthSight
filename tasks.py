@@ -2996,9 +2996,31 @@ async def _async_watchdog_logic():
             )
             running_db_tasks = running_db_tasks_result.scalars().all()
 
-            if not running_db_tasks:
+            # TORN ROWS: the status column says PENDING, but `completed_at` is
+            # set, which proves the task is TERMINAL (the invariant that
+            # `crud.update_task_status` upholds: it writes `completed_at` in
+            # the same write as a terminal status). Such a row is a task whose
+            # status column never advanced past PENDING -- it read as "still
+            # queued" FOREVER, because Celery's state for an unknown task id
+            # IS PENDING and can never correct it. Measured in production on
+            # 2026-12-19: three backtest tasks from 2026-08-23, 2026-09-25 and
+            # 2026-10-27 were still reported as PENDING months after failing.
+            #
+            # A PENDING row WITHOUT `completed_at` is NOT touched: a task
+            # queued behind a busy worker is not a zombie and must never be
+            # failed.
+            torn_db_tasks_result = await session.execute(
+                select(models.Task).where(
+                    models.Task.status == "PENDING",
+                    models.Task.completed_at.isnot(None),
+                )
+            )
+            torn_db_tasks = torn_db_tasks_result.scalars().all()
+
+            if not running_db_tasks and not torn_db_tasks:
                 logger.info(
-                    "[WATCHDOG] No tasks with 'RUNNING' status found in DB. Nothing to check."
+                    "[WATCHDOG] No tasks with 'RUNNING' status and no torn "
+                    "'PENDING' tasks with a completed_at found in DB. Nothing to check."
                 )
                 return
 
@@ -3017,11 +3039,36 @@ async def _async_watchdog_logic():
                     db_task.completed_at = datetime.now(timezone.utc)
                     zombie_tasks_fixed += 1
 
+            for db_task in torn_db_tasks:
+                # The status column is the only thing that is wrong with this
+                # row, so it is repaired with the SAME terminal status the API
+                # reports for it (api/routes/tasks.py::reconcile_reported_status):
+                # FAILED when the row carries the error message that explains
+                # the failure -- which is kept verbatim, because it is the
+                # fact that tells the customer what happened -- and COMPLETED
+                # when it finished without an error. `completed_at` is NOT
+                # touched: it already holds the true completion time.
+                if db_task.error_message:
+                    logger.warning(
+                        f"[WATCHDOG] Found torn task! Task ID {db_task.task_id} (User: {db_task.user_id}) "
+                        f"is 'PENDING' in DB but has a completed_at, so it finished long ago. "
+                        f"Marking as FAILED and keeping its error message."
+                    )
+                    db_task.status = "FAILED"
+                else:
+                    logger.warning(
+                        f"[WATCHDOG] Found torn task! Task ID {db_task.task_id} (User: {db_task.user_id}) "
+                        f"is 'PENDING' in DB but has a completed_at and no error, so it finished "
+                        f"long ago without an error. Marking as COMPLETED."
+                    )
+                    db_task.status = "COMPLETED"
+                zombie_tasks_fixed += 1
+
             if zombie_tasks_fixed > 0:
                 await session.commit()
 
             logger.info(
-                f"[WATCHDOG] Finished zombie task cleanup. Marked {zombie_tasks_fixed} tasks as FAILED."
+                f"[WATCHDOG] Finished zombie task cleanup. Marked {zombie_tasks_fixed} tasks as terminal (FAILED or COMPLETED)."
             )
 
         except Exception as e:

@@ -16,6 +16,7 @@ from bot_module.logger_setup import setup_global_logging
 
 from celery.result import AsyncResult  # noqa: F401
 from .gamification import grant_achievement  # noqa: F401
+from .errors import PublicDetailHTTPException, http_reason_phrase
 
 # Tasks imports removed to decouple layers
 from .live_runtime import (
@@ -2202,6 +2203,25 @@ ai_meta_router, ai_core_router = create_ai_routers(
 
 @app.exception_handler(HTTPException)
 async def http_exception_handler_custom(request, exc: HTTPException):
+    # A DELIBERATE 5xx -- a missing configuration, an unavailable dependency
+    # -- publishes its own hand-written detail, because the generic mask would
+    # hide the one fact that lets the reader fix it. Masking stays the default
+    # for every other 5xx. See api/errors.py.
+    if isinstance(exc, PublicDetailHTTPException):
+        logger.warning(
+            "HTTP %s on %s %s: %s",
+            exc.status_code,
+            request.method,
+            request.url.path,
+            exc.detail,
+        )
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "error": http_reason_phrase(exc.status_code),
+                "detail": exc.detail,
+            },
+        )
     if exc.status_code >= 500:
         error_id = uuid.uuid4().hex
         logger.error(
