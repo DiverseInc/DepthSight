@@ -90,12 +90,34 @@ REASON_REGIME_STOP_UNAVAILABLE = (
     "deployment at a working screener feed."
 )
 
+# The screener feed cannot deliver a symbol on THIS deployment, so a
+# DYNAMIC strategy started here would have zero symbols.
+#
+# This is a FOUR-STATE condition (the feed switch is off; the URL is
+# missing or unusable; the URL names the upstream's reserved hostname; the
+# URL names this fork's own frontend socket), and the registry publishes
+# ONE reason for all four -- because a published detail is a fixed,
+# hand-written string, and the per-state cause belongs in the server log
+# where the operator reads it next to the stack of what the deployment is
+# doing.  The reason names EVERY switch an operator has to look at, so it
+# is actionable whichever of the four states it is.
+REASON_SCREENER_FEED_CANNOT_DELIVER_SYMBOL = (
+    "This deployment's screener WebSocket feed cannot deliver a symbol, so a "
+    "dynamic strategy would start with zero symbols, report 'running' and "
+    "never trade. Check MAIN_APP_WS_ENABLED (the feed switch), "
+    "MAIN_APP_WS_URL (must be a ws:// or wss:// URL of a screener service "
+    "you control -- not the upstream's depthsight.pro host, and not this "
+    "fork's own frontend /ws socket), and SYMBOL_SOURCE_MODE (must be "
+    "MAIN_APP). Choose an explicit symbol instead (STATIC/FIXED)."
+)
+
 PUBLISHABLE_5XX_DETAILS = (
     REASON_NOTIFICATIONS_NOT_CONFIGURED,
     REASON_START_COMMAND_FAILED,
     REASON_STOP_COMMAND_FAILED,
     REASON_DYNAMIC_SELECTION_UNAVAILABLE,
     REASON_REGIME_STOP_UNAVAILABLE,
+    REASON_SCREENER_FEED_CANNOT_DELIVER_SYMBOL,
 )
 
 
