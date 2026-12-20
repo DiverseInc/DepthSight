@@ -27,5 +27,10 @@
 	"resetPassword": "Сбросить пароль",
 	"passwordResetSuccess": "Пароль успешно изменён. Теперь вы можете войти.",
 	"passwordMismatch": "Пароли не совпадают",
-	"invalidResetLink": "Ссылка недействительна или истекла."
+	"invalidResetLink": "Ссылка недействительна или истекла.",
+	"googleSignIn": "Войти через Google",
+	"googleSignInFailed": "Вход через Google не удался. Попробуйте ещё раз.",
+	"googleSignInExpired": "Вход через Google занял слишком много времени. Попробуйте ещё раз.",
+	"googleSignInUnverified": "Не удалось подтвердить вход через Google. Попробуйте ещё раз.",
+	"googleSignInStorageBlocked": "Вход через Google не может быть подтверждён, потому что этот браузер блокирует хранение данных сайта. Разрешите cookies и данные сайта для этого сайта, затем попробуйте ещё раз."
 }

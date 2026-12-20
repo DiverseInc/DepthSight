@@ -11,6 +11,13 @@ from sqlalchemy import update
 from .. import crud, models, schemas, ai_assistant
 from ..auth import get_current_user
 from ..database import get_db
+from ..errors import (
+    PublicDetailHTTPException,
+    REASON_DYNAMIC_SELECTION_UNAVAILABLE,
+    REASON_REGIME_STOP_UNAVAILABLE,
+    REASON_START_COMMAND_FAILED,
+    REASON_STOP_COMMAND_FAILED,
+)
 from ..redis_client import get_redis_client
 from ..dependencies import require_permission, is_strategy_kline_only
 from ..gamification import grant_achievement
@@ -772,16 +779,9 @@ async def start_strategy_instance(
     if _resolved_mode == "DYNAMIC" and not getattr(
         bot_config, "SYMBOL_SELECTION_ALLOW_DYNAMIC", False
     ):
-        raise HTTPException(
+        raise PublicDetailHTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=(
-                "Dynamic symbol selection is not available on this deployment. "
-                "It requires a reachable symbol screener, and there is no "
-                "automatic fallback, so a dynamic strategy would start and then "
-                "never trade. Choose an explicit symbol instead (STATIC/FIXED), "
-                "or set SYMBOL_SELECTION_ALLOW_DYNAMIC=true if you have your own "
-                "screener running."
-            ),
+            detail=REASON_DYNAMIC_SELECTION_UNAVAILABLE,
         )
 
     # Refuse to ARM a regime-change stop that this deployment cannot deliver.
@@ -801,18 +801,9 @@ async def start_strategy_instance(
     if _arms_breakeven_on_regime_change(
         config_to_run.config_data, request.params
     ) and not _screener_feed_can_deliver_regime_data():
-        raise HTTPException(
+        raise PublicDetailHTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=(
-                "The regime-change stop (breakeven_on_regime_change) cannot be "
-                "armed on this deployment. It is fed only by the screener "
-                "WebSocket feed, and this deployment has no such feed "
-                "configured (SYMBOL_SOURCE_MODE is not 'MAIN_APP', or "
-                "MAIN_APP_WS_ENABLED is false, or MAIN_APP_WS_URL is not a "
-                "ws:// / wss:// URL). The strategy would start and its stop "
-                "would never fire. Turn the option off, or point the "
-                "deployment at a working screener feed."
-            ),
+            detail=REASON_REGIME_STOP_UNAVAILABLE,
         )
 
     # 3. Perform permission checks (symbol list restrictions only apply to backtests)
@@ -894,8 +885,8 @@ async def start_strategy_instance(
             f"Failed to publish START_STRATEGY for config {config_id}. Error: {e}",
             exc_info=True,
         )
-        raise HTTPException(
-            status_code=503, detail="Failed to send start strategy command to the bot."
+        raise PublicDetailHTTPException(
+            status_code=503, detail=REASON_START_COMMAND_FAILED
         )
 
     # 6. Persist running state so the bot can self-rehydrate on restart
@@ -983,8 +974,8 @@ async def stop_strategy_instance(
             f"Failed to publish STOP_STRATEGY for instance {instance_id}. Error: {e}",
             exc_info=True,
         )
-        raise HTTPException(
-            status_code=503, detail="Failed to send stop strategy command to the bot."
+        raise PublicDetailHTTPException(
+            status_code=503, detail=REASON_STOP_COMMAND_FAILED
         )
 
     # Clear persisted running state so auto-rehydrate on next bot restart

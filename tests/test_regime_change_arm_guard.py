@@ -49,6 +49,7 @@ import pytest
 from httpx import AsyncClient
 
 from api import crud, models, schemas
+from api.errors import REASON_REGIME_STOP_UNAVAILABLE
 from bot_module import config as bot_config
 
 
@@ -125,18 +126,28 @@ async def test_arming_the_stop_without_a_screener_feed_is_refused_with_503(
         "503 when the deployment has no screener feed to deliver the regime "
         f"data. Got {response.status_code}: {response.text}"
     )
-    # Every 5xx body is sanitized centrally (api/depthsight_api.py ->
-    # http_exception_handler_custom): the client gets the generic message plus
-    # a reference id, and the specific refusal detail stays server-side.
+    # This refusal is DELIBERATE: the deployment cannot deliver the regime
+    # data, and that is the one fact the operator needs. So the route opts in
+    # to the published-reason 5xx (api/errors.py -> PublicDetailHTTPException)
+    # and publishes its REGISTERED reason instead of the generic mask.
+    #
+    # The mask is NOT weakened by that: an UNEXPECTED 5xx still gets the
+    # generic body plus a reference id, and that is pinned by
+    # tests/test_5xx_error_response_sanitization.py. What a deliberate
+    # refusal publishes is a hand-written reason from the registry in
+    # api/errors.py - never a raw exception, a stack trace or a bound value.
     body = response.json()
-    assert body["error"] == "Internal Server Error", (
-        f"the 503 must use the app's generic 5xx shape. Got: {body!r}"
+    assert body["error"] == "Service Unavailable", (
+        f"the 503 must be labelled as the deliberate refusal it is. Got: {body!r}"
     )
-    assert body["detail"] == (
-        "An unexpected error occurred. Quote the reference id when you contact support."
-    ), f"the 503 must not disclose its raw detail. Got: {body!r}"
-    assert body.get("error_id"), (
-        f"the 503 must carry a reference id. Got: {body!r}"
+    assert body["detail"] == REASON_REGIME_STOP_UNAVAILABLE, (
+        "the 503 must publish the registered reason that tells the operator "
+        f"the regime stop cannot be armed. Got: {body!r}"
+    )
+    # A deliberate condition IS its own answer: there is no hidden internal
+    # error to correlate, so there is no reference id to quote.
+    assert "error_id" not in body, (
+        f"a published reason must not carry a reference id. Got: {body!r}"
     )
 
 
