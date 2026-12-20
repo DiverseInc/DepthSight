@@ -11,8 +11,11 @@
     "    exists for the feature, skipping the bonus path entirely.",
     "M3 makes the unknown-plan fallback in PlansConfig.get_plan carry an",
     "    unlimited AI Assistant quota instead of no quotas at all.",
+    "M4 makes the unknown-plan fallback return the SHARED _UNKNOWN_PLAN object",
+    "    instead of a deep copy, so the first caller can mutate the fallback for",
+    "    every later caller (a quota of -1 injected into the shared dict).",
     "",
-    "All three must be killed by tests/test_unknown_plan_fails_closed.py.",
+    "All four must be killed by tests/test_unknown_plan_fails_closed.py.",
     "",
     "Run with:  python tools/mutation_harness.py tools/mutations/unknown_plan_fails_closed.json",
     "NEVER run concurrently with a test run or tools/review_fanout.py -- both will",
@@ -38,6 +41,12 @@
       "file": "api/plans.py",
       "needle": "        return copy.deepcopy(_UNKNOWN_PLAN)",
       "replace": "        return copy.deepcopy({\"permissions\": [], \"quotas\": {\"use_ai_assistant_per_day\": -1}})"
+    },
+    {
+      "label": "M4: the unknown-plan fallback is returned by reference, so a caller can poison it for everyone",
+      "file": "api/plans.py",
+      "needle": "        return copy.deepcopy(_UNKNOWN_PLAN)",
+      "replace": "        return _UNKNOWN_PLAN"
     }
   ]
 }
