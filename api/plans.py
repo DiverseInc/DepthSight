@@ -137,6 +137,7 @@ class PlansConfig:
     def __init__(self, config_path: Path):
         self._config_path = Path(config_path)
         self._plans = {}
+        self._plan_aliases = {}
         self._billing = {}
         self._referral_program = {}
         self._affiliate_program = {}
@@ -159,6 +160,7 @@ class PlansConfig:
                 config = yaml.safe_load(f) or {}
 
             self._plans = config.get("plans", {})
+            self._plan_aliases = self._read_plan_aliases(config)
             self._billing = config.get("billing", {})
             self._referral_program = config.get("referral_program", {})
             self._affiliate_program = config.get("affiliate_program", {})
@@ -236,11 +238,47 @@ class PlansConfig:
     def _reload_if_changed(self) -> None:
         self._load_config(force=False)
 
+    def _read_plan_aliases(self, config: dict) -> dict:
+        """The plan-key aliases declared in the config file.
+
+        A malformed alias table is ignored rather than fatal: an alias that
+        cannot be read must not take the catalogue down with it.
+        """
+        raw = config.get("plan_aliases", {}) or {}
+        if not isinstance(raw, dict):
+            logger.warning(
+                "plan_aliases in %s is not a mapping; ignoring it.",
+                self._config_path,
+            )
+            return {}
+        return {str(key): str(value) for key, value in raw.items()}
+
     def get_plan(self, plan_name: str) -> dict:
         self._reload_if_changed()
         plan = self._plans.get(plan_name, _MISSING)
         if plan is not _MISSING:
             return plan
+        # An ALIASED key is not a tier of its own: it resolves to the tier it
+        # points at (`premium` -> `free`). Without this map, a key that is in
+        # no catalogue fell through to the fail-closed branch below, and since
+        # PR #72 that denies every quota-gated feature to the accounts that
+        # carry it.
+        alias_target = self._plan_aliases.get(plan_name)
+        if alias_target is not None:
+            aliased_plan = self._plans.get(alias_target, _MISSING)
+            if aliased_plan is not _MISSING:
+                logger.info(
+                    "Plan key '%s' is aliased to '%s' and resolves to that plan.",
+                    plan_name,
+                    alias_target,
+                )
+                return aliased_plan
+            logger.warning(
+                "Plan key '%s' is aliased to '%s', which is not in the "
+                "catalogue. Resolving to no permissions and no quotas.",
+                plan_name,
+                alias_target,
+            )
         if self._degraded:
             # The catalogue could not be read, so this key is unknown AND we
             # cannot know what it is worth. Grant the free tier, never the
@@ -260,6 +298,22 @@ class PlansConfig:
     def get_all_plans(self) -> dict:
         self._reload_if_changed()
         return self._plans
+
+    def get_effective_plan_key(self, plan_name: str) -> str:
+        """The catalogue key a plan name really resolves to.
+
+        An aliased key (`premium` -> `free`) resolves to the tier it points at,
+        so the app reports the tier the customer is actually on rather than a
+        key that is not a published tier at all. A key that is neither in the
+        catalogue nor aliased resolves to itself.
+        """
+        self._reload_if_changed()
+        if plan_name in self._plans:
+            return plan_name
+        alias_target = self._plan_aliases.get(plan_name)
+        if alias_target is not None and alias_target in self._plans:
+            return alias_target
+        return plan_name
 
     def get_billing_config(self) -> dict:
         self._reload_if_changed()
