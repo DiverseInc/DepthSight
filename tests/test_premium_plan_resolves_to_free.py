@@ -176,6 +176,49 @@ class TestThePublishedCatalogueIsUnchanged:
         assert plans_config.get_effective_plan_price("premium") == 0.0
 
 
+class TestTheAliasIsNotAPurchasableTier:
+    """An alias resolves entitlements. It must never become something to buy."""
+
+    async def test_a_premium_payment_is_refused(self):
+        from fastapi import HTTPException
+
+        from api import schemas
+        from api.routes.payments import create_payment
+
+        request = schemas.CreatePaymentRequest(plan_name="premium")
+        user = SimpleNamespace(id=11, plan="free")
+
+        with pytest.raises(HTTPException) as exc:
+            await create_payment(request=request, db=object(), current_user=user)
+
+        assert exc.value.status_code == 400
+
+    async def test_a_premium_payment_is_refused_before_any_payment_is_created(
+        self, mocker
+    ):
+        from fastapi import HTTPException
+
+        from api import schemas
+        from api.routes.payments import create_payment
+
+        create = mocker.patch(
+            "api.routes.payments.crud.create_payment", new_callable=AsyncMock
+        )
+        request = schemas.CreatePaymentRequest(plan_name="premium")
+        user = SimpleNamespace(id=11, plan="free")
+
+        with pytest.raises(HTTPException) as exc:
+            await create_payment(request=request, db=object(), current_user=user)
+
+        assert exc.value.status_code == 400
+        create.assert_not_awaited()
+
+    def test_the_signup_path_refuses_a_premium_plan(self):
+        # api/routes/auth.py:417 admits a signup plan only if it is in the
+        # published catalogue, and `premium` is not.
+        assert "premium" not in plans_config.get_all_plans()
+
+
 class TestOtherUnknownKeysStillFailClosed:
     """PR #72's invariant survives: only `premium` is aliased."""
 

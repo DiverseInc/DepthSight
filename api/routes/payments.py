@@ -88,6 +88,12 @@ async def create_payment(
     from ..depthsight_api import _get_lifetime_slots_for_plan
 
     plan_name = request.plan_name
+    # A payment may only be created for a PUBLISHED tier. An aliased plan key
+    # (`premium` -> `free`) resolves to a plan, but it is not a tier anyone may
+    # buy, so it is refused here exactly as an unknown key is.
+    if plan_name not in plans_config.get_all_plans():
+        raise HTTPException(status_code=400, detail="Plan not found or is not active.")
+
     plan_config = plans_config.get_plan(plan_name)
 
     if not plan_config or not plan_config.get("active", False):
