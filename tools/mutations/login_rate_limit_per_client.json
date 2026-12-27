@@ -1,0 +1,53 @@
+{
+  "_comment": [
+    "Mutations that bring back the login lockout: the limiter must key on the",
+    "REAL client address, and the login route must run on a NAMED limit.",
+    "",
+    "M1 makes the limiter key on the peer's address again -- the proxy's",
+    "    address, which is the SAME value for every customer. One client could",
+    "    then exhaust the shared bucket and lock every other investor out of",
+    "    login with HTTP 429.",
+    "M2 makes the key function trust the forwarded header even when the peer",
+    "    is NOT a trusted proxy, so a client can choose its own bucket and",
+    "    evade its own limit.",
+    "M3 puts the login route back on a VALUE where a NAME belongs",
+    "    (\"5/hour\"), so the lookup misses and the route silently runs on the",
+    "    generic default instead of the named \"login\" limit.",
+    "M4 reads the forwarded chain from the FRONT, so a client-supplied entry",
+    "    at the front of X-Forwarded-For chooses the bucket.",
+    "",
+    "All four must be killed by tests/test_login_rate_limit_is_per_client.py.",
+    "",
+    "Run with:  python tools/mutation_harness.py tools/mutations/login_rate_limit_per_client.json",
+    "NEVER run concurrently with a test run or tools/review_fanout.py -- both will",
+    "read a file that is mid-mutation and report on code that does not exist."
+  ],
+  "pytest_target": "tests/test_login_rate_limit_is_per_client.py",
+  "timeout_s": 900,
+  "mutations": [
+    {
+      "label": "M1: the limiter keys on the proxy's address again (one shared bucket for every customer)",
+      "file": "api/depthsight_api.py",
+      "needle": "        key_func=get_trusted_client_ip,\n        storage_uri=\"memory://\",",
+      "replace": "        key_func=lambda request: request.client.host,\n        storage_uri=\"memory://\","
+    },
+    {
+      "label": "M2: the forwarded header is trusted even when the peer is not a trusted proxy",
+      "file": "api/rate_limit_key.py",
+      "needle": "    if not _is_trusted(peer, networks):",
+      "replace": "    if False:"
+    },
+    {
+      "label": "M3: the login route asks for a VALUE where a NAME belongs, so it runs on the generic default",
+      "file": "api/depthsight_api.py",
+      "needle": "    return get_limit_value(\"login\")",
+      "replace": "    return get_limit_value(\"5/hour\")"
+    },
+    {
+      "label": "M4: the forwarded chain is read from the front, so a client-supplied entry picks the bucket",
+      "file": "api/rate_limit_key.py",
+      "needle": "    for entry in reversed(chain):",
+      "replace": "    for entry in chain:"
+    }
+  ]
+}
