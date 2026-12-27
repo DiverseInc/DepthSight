@@ -74,23 +74,6 @@ FREE_PLAN_KEY = "free"
 VECTOR_QUOTA_KEY = "run_vector_backtest_per_day"
 KLINE_QUOTA_KEY = "run_kline_backtest_per_day"
 
-# The capability the page must NOT advertise yet.
-#
-# Owner decision (2026-11-04, vault section 27): the portfolio-backtest
-# feature is NOT built yet -- "(a), THEN (b) LATER -- REMOVE THE ADVERTISEMENT
-# NOW". The advertisement comes down first; the feature comes later. A page
-# that promises a capability the product cannot run yet is a false promise.
-#
-# The catalog still grants the `run_portfolio_backtest` permission to the paid
-# tiers (api/plans_config.yml:115,161), so GET /api/v1/public/plans still
-# PUBLISHES the label. The page therefore disagrees with the catalog here on
-# purpose, and for this one label only. The page may not name the feature on
-# ANY tier: not as an included bullet, and not as a "Not included" bullet
-# either -- a "Not included" entry names the feature too, and tells the reader
-# there is a thing they could buy. When the feature ships, the label returns
-# to the page and to the catalog in the same change.
-UNBUILT_CAPABILITY_LABEL = "Portfolio backtesting"
-
 
 # --------------------------------------------------------------------------
 # Parsing helpers
@@ -468,12 +451,6 @@ def _expected_included_labels(plan: dict, raw_plan: dict) -> set:
     """The bullets a card must list, with the enforced exceptions applied."""
     labels = {e["label"] for e in plan["entitlements"] if e["included"]}
 
-    # The portfolio backtest is not built yet, so the card must not list it as
-    # included on any tier (see UNBUILT_CAPABILITY_LABEL). The catalog still
-    # grants the permission, so this discard is what makes the page and the
-    # catalog disagree -- deliberately, for this one label.
-    labels.discard(UNBUILT_CAPABILITY_LABEL)
-
     if not _is_precision_only_quoteless(raw_plan):
         pass
     else:
@@ -512,11 +489,6 @@ def _expected_included_labels(plan: dict, raw_plan: dict) -> set:
 def _expected_excluded_labels(plan: dict, raw_plan: dict) -> set:
     """The "not included" labels a card may list."""
     labels = {e["label"] for e in plan["entitlements"] if not e["included"]}
-
-    # A "Not included" bullet names the feature too, so the card may not list
-    # the portfolio backtest on either side of the line (see
-    # UNBUILT_CAPABILITY_LABEL).
-    labels.discard(UNBUILT_CAPABILITY_LABEL)
 
     if _has_bybit_live_exception(raw_plan):
         # The blanket exclusions are wrong for this tier: it DOES get live
@@ -1425,6 +1397,42 @@ class TestThePagePromisesOnlyWhatTheProductDoes:
         the reader there is a thing they could buy -- so the Free card must
         not say it either.
 
+        The CATALOG no longer publishes the label either, so the two say the
+        SAME thing about this capability: neither of them mentions it, on
+        any tier. That is why a card's bullets are now compared to the
+        catalog with plain equality -- there is no label left to discard.
+        See test_the_catalog_does_not_publish_the_portfolio_backtest.
+        """
+        for card in cards:
+            assert "Portfolio backtesting" not in card["included"], (
+                f"the {card['name']} card advertises 'Portfolio backtesting': "
+                "the feature is not built yet, so the advertisement comes down "
+                "first (owner decision 2026-11-04)"
+            )
+            assert "Portfolio backtesting" not in card["not_included"], (
+                f"the {card['name']} card lists 'Portfolio backtesting' as not "
+                "included, which still names a feature that is not built yet"
+            )
+
+    def test_the_catalog_does_not_publish_the_portfolio_backtest(self, catalog):
+        """The CATALOG must not publish the feature either -- and the
+        ENTITLEMENT must stay exactly as it is.
+
+        The pricing page's bullets ARE the catalog's derived entitlements
+        (api/plans.py), so a label the catalog publishes is a label the page
+        shows. If the catalog still published "Portfolio backtesting", the
+        page would have to discard it to stay honest, and the two surfaces
+        would disagree about the same product -- with the page as the only
+        one telling the truth. The label is removed from the catalog, so
+        both surfaces are quiet.
+
+        THE ENTITLEMENT IS NOT TOUCHED. The permission
+        `run_portfolio_backtest` is still granted to Standard and
+        Professional, and the quota `run_portfolio_backtest_per_day` is
+        still 0 on every tier. What comes down is the ADVERTISEMENT, not the
+        entitlement: a customer who already holds the permission keeps
+        holding it, and no tier gains or loses access to anything.
+
         WHAT IS TRUE IN THE BACKEND (kept here for when the feature ships):
         portfolio backtesting is gated by a PERMISSION, not by the
         `run_portfolio_backtest_per_day` quota, which is 0 for every tier and
@@ -1443,46 +1451,31 @@ class TestThePagePromisesOnlyWhatTheProductDoes:
         BUILT AND THE ADVERTISEMENT IS ALLOWED BACK ON THE PAGE. That is the
         rule this test asserts then; until then the page says nothing.
         """
-        for card in cards:
-            assert UNBUILT_CAPABILITY_LABEL not in card["included"], (
-                f"the {card['name']} card advertises "
-                f"{UNBUILT_CAPABILITY_LABEL!r}: the feature is not built yet, "
-                "so the advertisement comes down first (owner decision "
-                "2026-11-04)"
-            )
-            assert UNBUILT_CAPABILITY_LABEL not in card["not_included"], (
-                f"the {card['name']} card lists "
-                f"{UNBUILT_CAPABILITY_LABEL!r} as not included, which still "
-                "names a feature that is not built yet"
-            )
-
-    def test_a_tier_without_a_capability_says_so(self, cards, plans_by_name):
-        """The page states the boundary in BOTH directions.
-
-        A card that says "Portfolio backtesting" on Standard and says
-        nothing about it on Free leaves the reader guessing. The catalog
-        excludes the capability from Free, so the Free card must say it.
-
-        While the feature is NOT built, the page names it on no tier at all,
-        so the Free card must not list it either: a "Not included" bullet
-        names the feature too, and tells the reader there is a thing they
-        could buy (see UNBUILT_CAPABILITY_LABEL). This is the one label
-        this test checks -- the page does not list every excluded label of
-        every tier, and never claimed to.
-        """
-        for card in cards:
-            plan = plans_by_name.get(card["name"])
-            assert plan is not None
-            excluded = {e["label"] for e in plan["entitlements"] if not e["included"]}
-
-            for label in excluded:
-                if label != UNBUILT_CAPABILITY_LABEL:
-                    continue
-                assert label not in card["not_included"], (
-                    f"the {card['name']} card lists {label!r} as not "
-                    "included, which still names a feature that is not built "
-                    "yet"
+        for plan in catalog["plans"]:
+            for entitlement in plan["entitlements"]:
+                assert entitlement["label"] != "Portfolio backtesting", (
+                    f"the {plan['name']} tier publishes 'Portfolio backtesting' "
+                    "as a customer-facing label: the feature is not built yet, "
+                    "so the advertisement comes down first (owner decision "
+                    "2026-11-04)"
                 )
+
+            # The entitlement is untouched: the permission still decides who
+            # may run a portfolio backtest, and the quota is still 0 on
+            # every tier. Only the LABEL -- the part a customer reads -- is
+            # gone.
+            holds = "run_portfolio_backtest" in (plan["permissions"] or [])
+            assert holds == (plan["key"] in ("standard", "pro")), (
+                f"the {plan['name']} tier "
+                f"{'holds' if holds else 'does not hold'} the "
+                "run_portfolio_backtest permission: only the ADVERTISEMENT "
+                "comes down, the entitlement stays exactly as it is"
+            )
+            assert plan["quotas"]["run_portfolio_backtest_per_day"] == 0, (
+                f"{plan['key']}.run_portfolio_backtest_per_day is "
+                f"{plan['quotas']['run_portfolio_backtest_per_day']}: the quota "
+                "is 0 on every tier and this change must not touch it"
+            )
 
     def test_no_card_quotes_a_number_that_is_not_a_quota_of_that_tier(
         self, cards, plans_by_name, raw_plans

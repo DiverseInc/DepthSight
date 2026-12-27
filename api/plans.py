@@ -352,9 +352,22 @@ _QUOTA_ENTITLEMENTS = (
 )
 
 # permission -> what the customer calls that capability.
+#
+# A permission is listed here only when the product can actually DO what the
+# label says, so every label the catalog publishes is a promise the product
+# keeps.
+#
+# `run_portfolio_backtest` is deliberately NOT here. The PERMISSION is still
+# granted to the paid tiers (api/plans_config.yml) and the quota is still 0
+# -- the ENTITLEMENT is untouched -- but the portfolio backtest is not a
+# working feature: the run page GET /portfolio-backtests/{runId} does not
+# exist, so the frontend's run link 404s. Owner decision (2026-11-04, vault
+# section 27): "REMOVE THE ADVERTISEMENT NOW" -- the feature is scheduled,
+# not promised. So the PERMISSION stays in api/plans_config.yml and the
+# LABEL -- the only part a customer reads -- goes here. When the feature
+# ships, the label returns in the same change that ships the feature.
 _PERMISSION_LABELS = {
     "run_backtest": "Strategy backtesting",
-    "run_portfolio_backtest": "Portfolio backtesting",
     "run_optimization": "Strategy optimization",
     "run_genetic_search": "Genetic strategy search",
     "run_simulation": "Portfolio simulation",
