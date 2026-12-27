@@ -17,6 +17,7 @@ from bot_module.logger_setup import setup_global_logging
 from celery.result import AsyncResult  # noqa: F401
 from .gamification import grant_achievement  # noqa: F401
 from .errors import PublicDetailHTTPException, http_reason_phrase
+from .rate_limit_key import get_trusted_client_ip
 
 # Tasks imports removed to decouple layers
 from .live_runtime import (
@@ -94,7 +95,6 @@ import redis.asyncio as redis
 
 # --- Rate Limiting ---
 from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 from sqlalchemy.ext.asyncio import AsyncSession
 from . import crud, schemas, models
@@ -1519,16 +1519,32 @@ def get_limit_value(limit_name: str) -> str:
     return LIMITS_CONFIG.get(limit_name, LIMITS_CONFIG["default"])
 
 
+def get_login_limit_value() -> str:
+    """
+    The rate limit of the login route, resolved from LIMITS_CONFIG.
+
+    The route used to ask for ``get_limit_value("5/hour")`` -- a VALUE where a
+    NAME belongs. The lookup missed, so the route silently ran on the generic
+    default ("600/minute") instead of the named login limit, and the named
+    "login" entry in LIMITS_CONFIG was never consulted by anything.
+
+    The limit is now NAMED, so it is the value LIMITS_CONFIG defines for this
+    route, and it cannot fall back to the default by accident. It is resolved
+    per request so the test suite's ``TEST_LIMIT_LOGIN`` override reaches it.
+    """
+    return get_limit_value("login")
+
+
 if TESTING:
     limiter = Limiter(
-        key_func=get_remote_address,
+        key_func=get_trusted_client_ip,
         storage_uri="memory://",
         default_limits=["10000/hour"],
         enabled=RATELIMIT_ENABLED,
     )
 else:
     limiter = Limiter(
-        key_func=get_remote_address,
+        key_func=get_trusted_client_ip,
         storage_uri=RATE_LIMIT_REDIS_URL,
         default_limits=[get_limit_value("default")],
         enabled=RATELIMIT_ENABLED,
@@ -1627,7 +1643,7 @@ redis_api_client = redis.Redis(
 
 # --- API Endpoints ---
 @api_router.post("/token", response_model=schemas.LoginResponse)
-@limiter.limit(get_limit_value("5/hour"))
+@limiter.limit(get_login_limit_value)
 # Login brute-force attack protection
 async def login_for_access_token(
     request: Request,  # Required for slowapi
