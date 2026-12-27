@@ -17,6 +17,14 @@ from bot_module.logger_setup import setup_global_logging
 from celery.result import AsyncResult  # noqa: F401
 from .gamification import grant_achievement  # noqa: F401
 from .errors import PublicDetailHTTPException, http_reason_phrase
+from .rate_limit import (
+    LIMITS_CONFIG,
+    get_limit_value,
+    get_login_limit_value,
+    get_refresh_limit_value,
+    get_register_limit_value,
+    limiter,
+)
 from .rate_limit_key import get_trusted_client_ip
 
 # Tasks imports removed to decouple layers
@@ -94,7 +102,7 @@ from pydantic import BaseModel
 import redis.asyncio as redis
 
 # --- Rate Limiting ---
-from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from sqlalchemy.ext.asyncio import AsyncSession
 from . import crud, schemas, models
@@ -1477,78 +1485,18 @@ async def add_security_headers(request: Request, call_next):
 
 
 # --- Rate Limiter Setup ---
-# Use memory storage in tests, Redis in production for synchronization between workers
-_redis_auth_str = ""
-if REDIS_PASSWORD:
-    _redis_auth_str = (
-        f"{REDIS_USERNAME}:{REDIS_PASSWORD}@"
-        if REDIS_USERNAME
-        else f":{REDIS_PASSWORD}@"
-    )
-RATE_LIMIT_REDIS_URL = os.getenv(
-    "RATE_LIMIT_REDIS_URL", f"redis://{_redis_auth_str}{REDIS_HOST}:{REDIS_PORT}/1"
-)
-TESTING = os.getenv("TESTING", "false").lower() == "true"
+# The limiter and the table of NAMED limits live in `api/rate_limit.py`, which
+# this module AND `api/routes/auth.py` import. There is exactly ONE limiter
+# instance in the process, so there is exactly ONE bucket per (client, route):
+# two limiters would mean two buckets and two switches, and the login
+# lockout this repository already had came from a route running on a limiter
+# of its own.
+#
+# The names stay importable from here (`from api.depthsight_api import
+# limiter, get_limit_value, LIMITS_CONFIG`) because other modules -- and the
+# test suite -- import them from this module.
 IS_CENTRAL_HUB = os.getenv("IS_CENTRAL_HUB", "false").lower() == "true"
-RATELIMIT_ENABLED = (
-    os.getenv("RATELIMIT_ENABLED", "true").lower() != "false"
-)  # DISABLED FOR LOAD TEST
 
-# Limits for different endpoints. Overridden in tests.
-LIMITS_CONFIG = {
-    "backtest": "100/hour",
-    "genetic": "10/hour",
-    "login": "5/minute",
-    "default": "600/minute",
-    "hub_feedback": "5/hour",
-    "hub_topics": "10/hour",
-    "hub_like": "60/minute",
-    "hub_comments": "30/minute",
-    "hub_messages": "30/minute",
-}
-
-
-def get_limit_value(limit_name: str) -> str:
-    """Returns limit by name or stub for tests."""
-    is_testing = os.getenv("TESTING", "false").lower() == "true"
-    if is_testing:
-        # For quota testing, low limits can be selectively enabled via env or mock
-        test_limit = os.getenv(f"TEST_LIMIT_{limit_name.upper()}")
-        return test_limit if test_limit else "10000/hour"
-
-    return LIMITS_CONFIG.get(limit_name, LIMITS_CONFIG["default"])
-
-
-def get_login_limit_value() -> str:
-    """
-    The rate limit of the login route, resolved from LIMITS_CONFIG.
-
-    The route used to ask for ``get_limit_value("5/hour")`` -- a VALUE where a
-    NAME belongs. The lookup missed, so the route silently ran on the generic
-    default ("600/minute") instead of the named login limit, and the named
-    "login" entry in LIMITS_CONFIG was never consulted by anything.
-
-    The limit is now NAMED, so it is the value LIMITS_CONFIG defines for this
-    route, and it cannot fall back to the default by accident. It is resolved
-    per request so the test suite's ``TEST_LIMIT_LOGIN`` override reaches it.
-    """
-    return get_limit_value("login")
-
-
-if TESTING:
-    limiter = Limiter(
-        key_func=get_trusted_client_ip,
-        storage_uri="memory://",
-        default_limits=["10000/hour"],
-        enabled=RATELIMIT_ENABLED,
-    )
-else:
-    limiter = Limiter(
-        key_func=get_trusted_client_ip,
-        storage_uri=RATE_LIMIT_REDIS_URL,
-        default_limits=[get_limit_value("default")],
-        enabled=RATELIMIT_ENABLED,
-    )
 app.state.limiter = limiter
 
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
@@ -1717,7 +1665,7 @@ async def login_for_access_token(
 
 
 @api_router.post("/refresh", response_model=schemas.Token)
-@limiter.limit(get_limit_value("10/minute"))
+@limiter.limit(get_refresh_limit_value)
 async def refresh_access_token(
     request: Request,
     refresh_request: schemas.RefreshTokenRequest,
@@ -1778,7 +1726,7 @@ async def refresh_access_token(
     status_code=status.HTTP_200_OK,
     summary="Register new user",
 )
-@limiter.limit(get_limit_value("3/minute"))  # Protection against mass bot registration
+@limiter.limit(get_register_limit_value)  # Protection against mass bot registration
 async def register_user(
     user: schemas.UserCreate, request: Request, db: AsyncSession = Depends(get_db)
 ):

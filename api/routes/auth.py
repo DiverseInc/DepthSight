@@ -15,6 +15,12 @@ from ..audit_logger import audit_logger, get_client_ip, get_user_agent
 from ..gamification import check_and_grant_retroactive_achievements
 from .. import google_signin
 from ..plans import plans_config
+from ..rate_limit import (
+    get_login_limit_value,
+    get_refresh_limit_value,
+    get_register_limit_value,
+    limiter,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -103,18 +109,32 @@ def _schedule_onboarding_sequence(user_id: int) -> None:
         )
 
 
-# Rate limiting fallback
-def get_limit_value(val: str) -> str:
-    return val
+# The routes below are rate limited by the ONE limiter in this process, which
+# lives in `api/rate_limit.py` and is keyed on the real customer address (see
+# `api/rate_limit_key.py`). It cannot live in `api/depthsight_api.py` and be
+# imported from here: that module imports this one while it is still being
+# imported, so the limiter would not exist yet when the decorators below run.
+#
+# A route asks for a NAME ("login", "refresh", "register"), never a value. A
+# value where a name belongs ("3/minute") misses the lookup and the route runs
+# on the generic default instead, which is how the register route's declared
+# "3/minute" protection ended up not in effect at all.
+#
+# The Google sign-in route keeps the limit it has today: NONE. It carried
+# `get_limit_value("10/minute")` on this module's old `MockLimiter`, whose
+# `limit()` returned the function unchanged -- so the decorator never did
+# anything and the route has never been throttled. Pointing it at the real
+# limiter would give it a limit it does not have today, and this change is not
+# allowed to alter another route's limit, so it stays explicitly unthrottled
+# here. Giving it the "10/minute" it declares is a separate decision.
+class _UnlimitedLimiter:
+    """A limiter that applies no limit, for the routes that have none today."""
 
-
-# Mock limiter if not available in context
-class MockLimiter:
     def limit(self, *args, **kwargs):
         return lambda func: func
 
 
-limiter = MockLimiter()
+unlimited_limiter = _UnlimitedLimiter()
 
 auth_router = APIRouter(
     prefix="/api/v1/auth",
@@ -125,7 +145,7 @@ auth_root_router = APIRouter(tags=["Auth"])
 
 
 @auth_root_router.post("/auth/token", response_model=schemas.LoginResponse)
-@limiter.limit(get_limit_value("5/hour"))
+@limiter.limit(get_login_limit_value)
 # Login brute-force attack protection
 async def login_for_access_token(
     request: Request,  # Required for slowapi
@@ -199,7 +219,7 @@ async def login_for_access_token(
 
 
 @auth_router.post("/google", response_model=schemas.LoginResponse)
-@limiter.limit(get_limit_value("10/minute"))
+@unlimited_limiter.limit()
 async def google_login(
     request: Request,
     payload: schemas.GoogleLoginRequest,
@@ -335,7 +355,7 @@ async def google_login(
 
 
 @auth_root_router.post("/refresh", response_model=schemas.Token)
-@limiter.limit(get_limit_value("10/minute"))
+@limiter.limit(get_refresh_limit_value)
 async def refresh_access_token(
     request: Request,
     refresh_request: schemas.RefreshTokenRequest,
@@ -396,7 +416,7 @@ async def refresh_access_token(
     status_code=status.HTTP_200_OK,
     summary="Register new user",
 )
-@limiter.limit(get_limit_value("3/minute"))  # Protection against mass bot registration
+@limiter.limit(get_register_limit_value)  # Protection against mass bot registration
 async def register_user(
     user: schemas.UserCreate, request: Request, db: AsyncSession = Depends(get_db)
 ):

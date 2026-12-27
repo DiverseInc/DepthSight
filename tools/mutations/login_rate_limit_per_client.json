@@ -16,6 +16,13 @@
     "M4 reads the forwarded chain from the FRONT, so a client-supplied entry",
     "    at the front of X-Forwarded-For chooses the bucket.",
     "",
+    "M1 and M3 used to point into api/depthsight_api.py. The limiter and the",
+    "    named limits moved to api/rate_limit.py when the second login path",
+    "    (api/routes/auth.py) had to use the same limiter, and api/routes/auth.py",
+    "    cannot import api/depthsight_api.py without a circular import. The",
+    "    defects these two mutations inject are unchanged; only the file they",
+    "    are injected into moved.",
+    "",
     "All four must be killed by tests/test_login_rate_limit_is_per_client.py.",
     "",
     "Run with:  python tools/mutation_harness.py tools/mutations/login_rate_limit_per_client.json",
@@ -27,7 +34,7 @@
   "mutations": [
     {
       "label": "M1: the limiter keys on the proxy's address again (one shared bucket for every customer)",
-      "file": "api/depthsight_api.py",
+      "file": "api/rate_limit.py",
       "needle": "        key_func=get_trusted_client_ip,\n        storage_uri=\"memory://\",",
       "replace": "        key_func=lambda request: request.client.host,\n        storage_uri=\"memory://\","
     },
@@ -39,7 +46,7 @@
     },
     {
       "label": "M3: the login route asks for a VALUE where a NAME belongs, so it runs on the generic default",
-      "file": "api/depthsight_api.py",
+      "file": "api/rate_limit.py",
       "needle": "    return get_limit_value(\"login\")",
       "replace": "    return get_limit_value(\"5/hour\")"
     },

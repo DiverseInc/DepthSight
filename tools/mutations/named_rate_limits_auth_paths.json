@@ -1,0 +1,84 @@
+{
+  "_comment": [
+    "Mutations that bring back the unthrottled auth paths: the login, refresh",
+    "and register routes must run on NAMED limits, on ONE shared limiter, keyed",
+    "on the REAL client address.",
+    "",
+    "M1 puts /api/v1/auth/token back on a limiter that applies nothing, which",
+    "    is the defect that left the second login path with no rate limit at all.",
+    "",
+    "M2 puts /api/v1/register back on a limiter that applies nothing.",
+    "",
+    "M3 puts /api/v1/refresh back on a limiter that applies nothing.",
+    "",
+    "M4 makes the register route ask for a VALUE where a NAME belongs",
+    "    (\"3/minute\"), so the lookup misses and the route runs on the generic",
+    "    default -- the \"Protection against mass bot registration\" the route",
+    "    declares is not in effect.",
+    "",
+    "M5 makes the refresh route ask for a VALUE where a NAME belongs",
+    "    (\"10/minute\"), for the same reason.",
+    "",
+    "M6 makes the limiter key on the peer's address again -- the proxy's",
+    "    address, which is the SAME value for every customer. One client could",
+    "    then exhaust the shared bucket and lock every other investor out.",
+    "",
+    "M7 puts the shadowed /api/v1/refresh copy in api/depthsight_api.py back",
+    "    on a VALUE where a NAME belongs, so that whichever copy of the route",
+    "    answers, it is still limited.",
+    "",
+    "All seven must be killed by",
+    "tests/test_named_rate_limits_are_enforced.py.",
+    "",
+    "Run with:  python tools/mutation_harness.py tools/mutations/named_rate_limits_auth_paths.json",
+    "NEVER run concurrently with a test run or tools/review_fanout.py -- both will",
+    "read a file that is mid-mutation and report on code that does not exist."
+  ],
+  "pytest_target": "tests/test_named_rate_limits_are_enforced.py",
+  "timeout_s": 900,
+  "clean_tree_must_pass": true,
+  "mutations": [
+    {
+      "label": "M1: /api/v1/auth/token runs on a limiter that applies no limit at all",
+      "file": "api/routes/auth.py",
+      "needle": "@limiter.limit(get_login_limit_value)",
+      "replace": "@unlimited_limiter.limit()"
+    },
+    {
+      "label": "M2: /api/v1/register runs on a limiter that applies no limit at all",
+      "file": "api/routes/auth.py",
+      "needle": "@limiter.limit(get_register_limit_value)",
+      "replace": "@unlimited_limiter.limit()"
+    },
+    {
+      "label": "M3: /api/v1/refresh runs on a limiter that applies no limit at all",
+      "file": "api/routes/auth.py",
+      "needle": "@limiter.limit(get_refresh_limit_value)",
+      "replace": "@unlimited_limiter.limit()"
+    },
+    {
+      "label": "M4: the register route asks for a VALUE where a NAME belongs, so it runs on the generic default",
+      "file": "api/rate_limit.py",
+      "needle": "    return get_limit_value(\"register\")",
+      "replace": "    return get_limit_value(\"3/minute\")"
+    },
+    {
+      "label": "M5: the refresh route asks for a VALUE where a NAME belongs, so it runs on the generic default",
+      "file": "api/rate_limit.py",
+      "needle": "    return get_limit_value(\"refresh\")",
+      "replace": "    return get_limit_value(\"10/minute\")"
+    },
+    {
+      "label": "M6: the limiter keys on the proxy's address again (one shared bucket for every customer)",
+      "file": "api/rate_limit.py",
+      "needle": "        key_func=get_trusted_client_ip,\n        storage_uri=\"memory://\",",
+      "replace": "        key_func=lambda request: request.client.host,\n        storage_uri=\"memory://\","
+    },
+    {
+      "label": "M7: the shadowed /api/v1/refresh copy in depthsight_api.py asks for a VALUE where a NAME belongs",
+      "file": "api/depthsight_api.py",
+      "needle": "@limiter.limit(get_refresh_limit_value)",
+      "replace": "@limiter.limit(get_limit_value(\"10/minute\"))"
+    }
+  ]
+}
