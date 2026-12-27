@@ -1383,66 +1383,99 @@ class TestThePagePromisesOnlyWhatTheProductDoes:
             "creates them"
         )
 
-    def test_portfolio_backtesting_follows_the_permission_not_the_quota(
-        self, cards, plans_by_name, raw_plans
-    ):
-        """Portfolio backtesting is gated by a PERMISSION.
+    def test_the_page_does_not_advertise_the_portfolio_backtest(self, cards):
+        """The page must not name the portfolio backtest AT ALL.
 
-        `run_portfolio_backtest_per_day` is 0 for every tier, but that quota
-        is enforced NOWHERE. There are exactly two quota mechanisms in the
-        backend and neither touches the portfolio route:
+        Owner decision (2026-11-04, vault section 27): the feature is NOT
+        built yet -- "(a), THEN (b) LATER -- REMOVE THE ADVERTISEMENT NOW".
+        The advertisement comes down FIRST; the feature comes later. A page
+        that promises a capability the product cannot run yet is a false
+        promise, so it may not be listed on any tier.
 
-          * `check_usage_quota` (api/dependencies.py:90) is wired up only on
-            the two backtest engines (api/routes/backtests.py:232) and on
-            genetic search (api/routes/discovery.py:112);
-          * `QuotaManager.check_and_consume` (api/quota_manager.py:22, whose
-            limit 0 means "forbidden", api/quota_manager.py:71-72) is called
-            from exactly one place: api/ai_assistant.py:1474, with the
-            feature "use_ai_assistant".
+        The page must not name it on either side of the line. An "included"
+        bullet promises it; a "Not included" bullet names it too, and tells
+        the reader there is a thing they could buy -- so the Free card must
+        not say it either.
 
-        The portfolio endpoint (api/routes/portfolio.py:917-925) checks the
-        `run_portfolio_backtest` PERMISSION and the concurrent-task limit,
-        and the Celery task (tasks.py:1869-1902) checks no daily quota at
-        all. The live catalog agrees: GET /api/v1/public/plans returns
-        "Portfolio backtesting" as INCLUDED for Standard and Professional,
-        and the live OpenAPI publishes /api/v1/portfolio-backtests.
-
-        So the capability follows the permission -- Standard and Pro hold
-        it, Free does not -- and the page must follow the permission too.
+        The CATALOG no longer publishes the label either, so the two say the
+        SAME thing about this capability: neither of them mentions it, on
+        any tier. That is why a card's bullets are now compared to the
+        catalog with plain equality -- there is no label left to discard.
+        See test_the_catalog_does_not_publish_the_portfolio_backtest.
         """
         for card in cards:
-            plan = plans_by_name.get(card["name"])
-            assert plan is not None
-            permissions = raw_plans[plan["key"]].get("permissions", []) or []
-            holds = "run_portfolio_backtest" in permissions
-
-            claims = "Portfolio backtesting" in card["included"]
-            assert claims == holds, (
-                f"the {card['name']} card {'claims' if claims else 'does not claim'} "
-                "portfolio backtesting, but that tier "
-                f"{'holds' if holds else 'does not hold'} the "
-                "run_portfolio_backtest permission"
+            assert "Portfolio backtesting" not in card["included"], (
+                f"the {card['name']} card advertises 'Portfolio backtesting': "
+                "the feature is not built yet, so the advertisement comes down "
+                "first (owner decision 2026-11-04)"
+            )
+            assert "Portfolio backtesting" not in card["not_included"], (
+                f"the {card['name']} card lists 'Portfolio backtesting' as not "
+                "included, which still names a feature that is not built yet"
             )
 
-    def test_a_tier_without_a_capability_says_so(self, cards, plans_by_name):
-        """The page states the boundary in BOTH directions.
+    def test_the_catalog_does_not_publish_the_portfolio_backtest(self, catalog):
+        """The CATALOG must not publish the feature either -- and the
+        ENTITLEMENT must stay exactly as it is.
 
-        A card that says "Portfolio backtesting" on Standard and says
-        nothing about it on Free leaves the reader guessing. The catalog
-        excludes the capability from Free, so the Free card must say it.
+        The pricing page's bullets ARE the catalog's derived entitlements
+        (api/plans.py), so a label the catalog publishes is a label the page
+        shows. If the catalog still published "Portfolio backtesting", the
+        page would have to discard it to stay honest, and the two surfaces
+        would disagree about the same product -- with the page as the only
+        one telling the truth. The label is removed from the catalog, so
+        both surfaces are quiet.
+
+        THE ENTITLEMENT IS NOT TOUCHED. The permission
+        `run_portfolio_backtest` is still granted to Standard and
+        Professional, and the quota `run_portfolio_backtest_per_day` is
+        still 0 on every tier. What comes down is the ADVERTISEMENT, not the
+        entitlement: a customer who already holds the permission keeps
+        holding it, and no tier gains or loses access to anything.
+
+        WHAT IS TRUE IN THE BACKEND (kept here for when the feature ships):
+        portfolio backtesting is gated by a PERMISSION, not by the
+        `run_portfolio_backtest_per_day` quota, which is 0 for every tier and
+        enforced nowhere -- `check_usage_quota` (api/dependencies.py:90) is
+        wired up only on the two backtest engines
+        (api/routes/backtests.py:232) and on genetic search
+        (api/routes/discovery.py:112), and `QuotaManager.check_and_consume`
+        (api/quota_manager.py:22, whose limit 0 means "forbidden",
+        api/quota_manager.py:71-72) is called from exactly one place,
+        api/ai_assistant.py:1474. The portfolio endpoint
+        (api/routes/portfolio.py:917-925) checks the `run_portfolio_backtest`
+        PERMISSION and the concurrent-task limit, and the Celery task
+        (tasks.py:1869-1902) checks no daily quota at all. So the capability
+        follows the permission -- Standard and Pro hold it, Free does not --
+        and the page must follow the permission too, ONCE THE FEATURE IS
+        BUILT AND THE ADVERTISEMENT IS ALLOWED BACK ON THE PAGE. That is the
+        rule this test asserts then; until then the page says nothing.
         """
-        for card in cards:
-            plan = plans_by_name.get(card["name"])
-            assert plan is not None
-            excluded = {e["label"] for e in plan["entitlements"] if not e["included"]}
-
-            for label in excluded:
-                if label not in ("Portfolio backtesting",):
-                    continue
-                assert label in card["not_included"], (
-                    f"the {card['name']} card must list {label!r} as not "
-                    "included: the catalog excludes it from that tier"
+        for plan in catalog["plans"]:
+            for entitlement in plan["entitlements"]:
+                assert entitlement["label"] != "Portfolio backtesting", (
+                    f"the {plan['name']} tier publishes 'Portfolio backtesting' "
+                    "as a customer-facing label: the feature is not built yet, "
+                    "so the advertisement comes down first (owner decision "
+                    "2026-11-04)"
                 )
+
+            # The entitlement is untouched: the permission still decides who
+            # may run a portfolio backtest, and the quota is still 0 on
+            # every tier. Only the LABEL -- the part a customer reads -- is
+            # gone.
+            holds = "run_portfolio_backtest" in (plan["permissions"] or [])
+            assert holds == (plan["key"] in ("standard", "pro")), (
+                f"the {plan['name']} tier "
+                f"{'holds' if holds else 'does not hold'} the "
+                "run_portfolio_backtest permission: only the ADVERTISEMENT "
+                "comes down, the entitlement stays exactly as it is"
+            )
+            assert plan["quotas"]["run_portfolio_backtest_per_day"] == 0, (
+                f"{plan['key']}.run_portfolio_backtest_per_day is "
+                f"{plan['quotas']['run_portfolio_backtest_per_day']}: the quota "
+                "is 0 on every tier and this change must not touch it"
+            )
 
     def test_no_card_quotes_a_number_that_is_not_a_quota_of_that_tier(
         self, cards, plans_by_name, raw_plans

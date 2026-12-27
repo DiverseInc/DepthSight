@@ -1,6 +1,7 @@
 # api/plans.py
 import copy
 import logging
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import yaml
@@ -352,9 +353,22 @@ _QUOTA_ENTITLEMENTS = (
 )
 
 # permission -> what the customer calls that capability.
+#
+# A permission is listed here only when the product can actually DO what the
+# label says, so every label the catalog publishes is a promise the product
+# keeps.
+#
+# `run_portfolio_backtest` is deliberately NOT here. The PERMISSION is still
+# granted to the paid tiers (api/plans_config.yml) and the quota is still 0
+# -- the ENTITLEMENT is untouched -- but the portfolio backtest is not a
+# working feature: the run page GET /portfolio-backtests/{runId} does not
+# exist, so the frontend's run link 404s. Owner decision (2026-11-04, vault
+# section 27): "REMOVE THE ADVERTISEMENT NOW" -- the feature is scheduled,
+# not promised. So the PERMISSION stays in api/plans_config.yml and the
+# LABEL -- the only part a customer reads -- goes here. When the feature
+# ships, the label returns in the same change that ships the feature.
 _PERMISSION_LABELS = {
     "run_backtest": "Strategy backtesting",
-    "run_portfolio_backtest": "Portfolio backtesting",
     "run_optimization": "Strategy optimization",
     "run_genetic_search": "Genetic strategy search",
     "run_simulation": "Portfolio simulation",
@@ -553,6 +567,103 @@ def derive_entitlements(
     )
 
     return entries
+
+
+# --- The quota rows a signed-in customer is shown --------------------------
+#
+# `GET /api/v1/account/status` publishes one row per quota of the customer's
+# tier, and BOTH clients read that one payload: the web Account page
+# (frontend/src/pages/Account.tsx:243-261) and the PWA profile screen
+# (pwa/screens/ProfileScreen.tsx:519-526). Deciding HERE, where the rows are
+# built, therefore takes the row down in both clients at once.
+#
+# A quota limit of 0 means the capability is FORBIDDEN on that tier, not
+# "you may use none of them":
+#
+#   * api/quota_manager.py:89-90 -- `if limit == 0: return False  # Feature
+#     is forbidden`;
+#   * api/dependencies.py:110 -- `current_usage >= limit` is true on the very
+#     first request, so the first call is already answered with a 429.
+#
+# So a "0 / 0" row advertises a capability the customer can never use -- the
+# same defect as the portfolio backtest advertisement the owner took down on
+# 2026-11-04 (vault section 27) -- and it renders a NaN progress bar, because
+# (used / limit) * 100 is NaN when the limit is 0. A limit of -1 means
+# UNLIMITED and stays visible.
+#
+# THE ENTITLEMENT IS NOT TOUCHED. api/plans_config.yml keeps every quota
+# value and every permission; this decides only what is PUBLISHED. Raise a
+# quota above 0 and the next request publishes its row again.
+
+# The period a quota key counts in, in the order the route used to try them.
+_QUOTA_PERIOD_SUFFIXES = (
+    ("_per_day", "day"),
+    ("_per_week", "week"),
+    ("_per_month", "month"),
+)
+
+
+def _quota_period(quota_key: str) -> str | None:
+    """The period a quota key counts in, or None when it has no period."""
+    for suffix, period in _QUOTA_PERIOD_SUFFIXES:
+        if suffix in quota_key:
+            return period
+    return None
+
+
+def _usage_bucket(period: str, now: datetime) -> str:
+    """The counter bucket a usage total is kept in.
+
+    The same boundaries the route used: a day bucket is the date, a week
+    bucket is the Monday the week starts on, a month bucket is the year-month.
+    """
+    if period == "day":
+        return now.strftime("%Y-%m-%d")
+    if period == "week":
+        return (now - timedelta(days=now.weekday())).strftime("%Y-%m-%d")
+    if period == "month":
+        return now.strftime("%Y-%m")
+    return ""
+
+
+async def build_quota_rows(
+    quotas: dict | None,
+    *,
+    now: datetime,
+    usage_lookup,
+) -> list[dict]:
+    """The quota rows published to a signed-in customer.
+
+    Each row is `{"name", "used", "limit", "period"}` -- the shape
+    `schemas.QuotaStatus` takes.
+
+    `usage_lookup` is awaited as `usage_lookup(quota_key, bucket)` and answers
+    the number of units used in that bucket; `now` is the moment the buckets
+    are cut from.
+    """
+    rows: list[dict] = []
+
+    for quota_key, limit in (quotas or {}).items():
+        # A limit of 0 is FORBIDDEN on this tier: publishing the row would
+        # advertise a capability the customer can never use.
+        if limit == 0:
+            continue
+
+        # Only quotas that have a defined period are counted.
+        period = _quota_period(quota_key)
+        if period is None:
+            continue
+
+        rows.append(
+            {
+                "name": quota_key,
+                "used": await usage_lookup(quota_key, _usage_bucket(period, now)),
+                "limit": limit,
+                "period": period,
+            }
+        )
+
+    return rows
 
 
 def build_plan_catalog(include_inactive: bool = False) -> dict:

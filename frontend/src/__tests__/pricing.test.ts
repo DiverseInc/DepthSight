@@ -6,6 +6,13 @@
 // The fixture below is a verbatim copy of the catalog the backend builds
 // from api/plans_config.yml (see tests/test_public_plan_catalog.py, which
 // pins the same values on the server side).
+//
+// It carries NO "Portfolio backtesting" entitlement, and neither does the
+// catalog: the portfolio backtest is not a working feature yet, so the
+// owner decision (2026-11-04, vault section 27) takes the ADVERTISEMENT off
+// every surface. The PERMISSION it is gated by stays exactly as it was --
+// see api/plans_config.yml -- but a permission is not a label, and only the
+// label reaches a customer.
 
 import { describe, expect, it } from "vitest";
 import {
@@ -26,7 +33,6 @@ const freePlan = {
 		{ code: "run_vector_backtest_per_day", label: "20 backtests per day", included: true },
 		{ code: "use_ai_assistant_per_day", label: "10 AI Assistant queries per day", included: true },
 		{ code: "permission_run_backtest", label: "Strategy backtesting", included: true },
-		{ code: "permission_run_portfolio_backtest", label: "Portfolio backtesting", included: false },
 		{ code: "permission_run_genetic_search", label: "Genetic strategy search", included: false },
 		{ code: "permission_train_model", label: "ML Model Laboratory", included: false },
 		{ code: "live_trading", label: "Live trading", included: false },
@@ -53,7 +59,6 @@ const standardPlan = {
 		{ code: "run_vector_backtest_per_day", label: "50 backtests per day", included: true },
 		{ code: "use_ai_assistant_per_day", label: "20 AI Assistant queries per day", included: true },
 		{ code: "permission_run_backtest", label: "Strategy backtesting", included: true },
-		{ code: "permission_run_portfolio_backtest", label: "Portfolio backtesting", included: true },
 		{ code: "permission_run_genetic_search", label: "Genetic strategy search", included: false },
 		{ code: "permission_train_model", label: "ML Model Laboratory", included: false },
 		{ code: "live_trading", label: "Live trading on OKX, Binance, Bybit", included: true },
