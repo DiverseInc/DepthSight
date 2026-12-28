@@ -35,7 +35,13 @@ async def get_account_status(
     """
     Returns information on user's current plan and quota usage.
     """
-    user_plan_name = current_user.plan
+    # An aliased plan key (`premium` -> `free`) is not a published tier, so
+    # the account reports the tier it resolves to -- the free tier -- and its
+    # quotas, not the raw key and no quotas at all. A key that resolves to
+    # nothing at all (an unknown key, or an alias whose target is not in the
+    # catalogue) is reported as the unknown tier, so the payload never
+    # presents a tier the account does not actually have.
+    user_plan_name = plans_config.get_effective_plan_key(current_user.plan)
     plan_config = plans_config.get_plan(user_plan_name)
     if not plan_config:
         raise HTTPException(status_code=404, detail="Plan not found")

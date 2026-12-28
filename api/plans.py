@@ -17,6 +17,22 @@ logger = logging.getLogger(__name__)
 # `api/quota_manager.py`; do not re-introduce an implicit unlimited here.
 _UNKNOWN_PLAN: dict = {"permissions": [], "quotas": {}}
 
+# The tier REPORTED for a plan key that resolves to NOTHING.
+#
+# `get_effective_plan_key()` must report the tier `get_plan()` actually
+# applies. A key that is in no catalogue -- an unknown key, or an alias whose
+# target is not in the catalogue -- applies the fail-closed plan above, so it
+# is reported as this tier and NEVER as the raw key. The raw key is not a
+# tier: reporting it tells the customer one thing ("premium") while the
+# enforcement path grants them another (no permissions, no quotas), which is
+# the read-path lie this tier exists to prevent.
+#
+# It is not a catalogue entry, so it can never be bought (api/routes/
+# payments.py refuses any key that is not a published tier) and it can never
+# be granted: `get_plan()` below refuses it even if a plan is ever published
+# under this name.
+_UNKNOWN_PLAN_KEY = "unknown"
+
 # --- Emergency catalogue ---------------------------------------------------
 #
 # If api/plans_config.yml cannot be read or parsed, the catalogue used to stay
@@ -137,6 +153,7 @@ class PlansConfig:
     def __init__(self, config_path: Path):
         self._config_path = Path(config_path)
         self._plans = {}
+        self._plan_aliases = {}
         self._billing = {}
         self._referral_program = {}
         self._affiliate_program = {}
@@ -159,6 +176,7 @@ class PlansConfig:
                 config = yaml.safe_load(f) or {}
 
             self._plans = config.get("plans", {})
+            self._plan_aliases = self._read_plan_aliases(config)
             self._billing = config.get("billing", {})
             self._referral_program = config.get("referral_program", {})
             self._affiliate_program = config.get("affiliate_program", {})
@@ -236,11 +254,53 @@ class PlansConfig:
     def _reload_if_changed(self) -> None:
         self._load_config(force=False)
 
+    def _read_plan_aliases(self, config: dict) -> dict:
+        """The plan-key aliases declared in the config file.
+
+        A malformed alias table is ignored rather than fatal: an alias that
+        cannot be read must not take the catalogue down with it.
+        """
+        raw = config.get("plan_aliases", {}) or {}
+        if not isinstance(raw, dict):
+            logger.warning(
+                "plan_aliases in %s is not a mapping; ignoring it.",
+                self._config_path,
+            )
+            return {}
+        return {str(key): str(value) for key, value in raw.items()}
+
     def get_plan(self, plan_name: str) -> dict:
         self._reload_if_changed()
-        plan = self._plans.get(plan_name, _MISSING)
+        # The unknown tier is never a catalogue entry: a plan published under
+        # that name must not turn the fail-closed tier into a grant.
+        plan = (
+            _MISSING
+            if plan_name == _UNKNOWN_PLAN_KEY
+            else self._plans.get(plan_name, _MISSING)
+        )
         if plan is not _MISSING:
             return plan
+        # An ALIASED key is not a tier of its own: it resolves to the tier it
+        # points at (`premium` -> `free`). Without this map, a key that is in
+        # no catalogue fell through to the fail-closed branch below, and since
+        # PR #72 that denies every quota-gated feature to the accounts that
+        # carry it.
+        alias_target = self._plan_aliases.get(plan_name)
+        if alias_target is not None:
+            aliased_plan = self._plans.get(alias_target, _MISSING)
+            if aliased_plan is not _MISSING:
+                logger.info(
+                    "Plan key '%s' is aliased to '%s' and resolves to that plan.",
+                    plan_name,
+                    alias_target,
+                )
+                return aliased_plan
+            logger.warning(
+                "Plan key '%s' is aliased to '%s', which is not in the "
+                "catalogue. Resolving to no permissions and no quotas.",
+                plan_name,
+                alias_target,
+            )
         if self._degraded:
             # The catalogue could not be read, so this key is unknown AND we
             # cannot know what it is worth. Grant the free tier, never the
@@ -260,6 +320,47 @@ class PlansConfig:
     def get_all_plans(self) -> dict:
         self._reload_if_changed()
         return self._plans
+
+    def get_effective_plan_key(self, plan_name: str) -> str:
+        """The catalogue key a plan name really resolves to.
+
+        An aliased key (`premium` -> `free`) resolves to the tier it points at,
+        so the app reports the tier the customer is actually on rather than a
+        key that is not a published tier at all.
+
+        A key that resolves to NOTHING -- an unknown key, or an alias whose
+        target is not in the catalogue -- reports the unknown tier
+        (`_UNKNOWN_PLAN_KEY`) and never the raw key. The raw key is not a
+        tier: the account read path would report it as one while the
+        enforcement path grants that account nothing, and the customer is told
+        one thing and given another.
+
+        While the catalogue is unreadable every key applies the free tier, so
+        every key reports the free tier.
+        """
+        self._reload_if_changed()
+        if plan_name in self._plans:
+            return plan_name
+        alias_target = self._plan_aliases.get(plan_name)
+        if alias_target is not None:
+            if alias_target in self._plans:
+                return alias_target
+            # A DANGLING alias: get_plan() falls through to the fail-closed
+            # unknown tier for this key, so report that tier -- not the raw
+            # alias key, which grants nothing.
+            logger.warning(
+                "Plan key '%s' is aliased to '%s', which is not in the "
+                "catalogue. Reporting the unknown tier.",
+                plan_name,
+                alias_target,
+            )
+            return _UNKNOWN_PLAN_KEY
+        if self._degraded:
+            # The catalogue could not be read, so every key applies the free
+            # tier (see _enter_degraded_mode). Report the tier that is
+            # applied, not the raw key.
+            return "free"
+        return _UNKNOWN_PLAN_KEY
 
     def get_billing_config(self) -> dict:
         self._reload_if_changed()

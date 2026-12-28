@@ -185,6 +185,22 @@ plans:
       celery_task_priority: 1
       max_concurrent_tasks: 5
 
+# Plan keys that are not tiers of their own, but must resolve to one.
+#
+# `premium` is NOT a published tier -- the catalogue above is free / standard /
+# pro, and it is the only tier list the pricing page shows. Two live accounts
+# carry `premium` on their user row. A key that is in no catalogue resolves to
+# "no permissions and no quotas" (api/plans.py), which since PR #72 denies
+# those accounts every quota-gated feature.
+#
+# The alias below maps the key onto the free tier, so those accounts get
+# exactly what a free account gets -- the free tier's permissions, quotas and
+# limits -- and nothing more. It adds no tier, no price and no published plan:
+# the catalogue, the public pricing page and every purchasable plan stay
+# exactly free / standard / pro.
+plan_aliases:
+  premium: free
+
 referral_program:
   referrer_bonus:
     feature_name: "run_backtest"
