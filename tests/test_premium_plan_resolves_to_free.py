@@ -242,8 +242,13 @@ class TestTheEffectivePlanKey:
         for key in ("free", "standard", "pro"):
             assert plans_config.get_effective_plan_key(key) == key
 
-    def test_an_unknown_key_resolves_to_itself(self):
-        assert plans_config.get_effective_plan_key("enterprise") == "enterprise"
+    def test_an_unknown_key_resolves_to_the_unknown_tier(self):
+        # The tier reported must be the tier that is APPLIED. An unknown key
+        # applies the fail-closed tier (no permissions, no quotas), so it is
+        # reported as the unknown tier -- never as the raw key, which is not
+        # a tier at all and would tell the customer one thing while the
+        # enforcement path grants them another.
+        assert plans_config.get_effective_plan_key("enterprise") == "unknown"
 
 
 class TestTheAccountReadPath:
